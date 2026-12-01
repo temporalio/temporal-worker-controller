@@ -123,24 +123,24 @@ var _ = Describe("WorkerDeployment CRD CEL validation", func() {
 		Expect(err.Error()).To(ContainSubstring("pause duration must be at least 30s"))
 	})
 
-	It("defaults rollback.stabilizationWindowSeconds to 3600", func() {
+	It("defaults rollback.detectionWindowDuration to 1h", func() {
 		twd := baseTWD("default-rollback-window")
 		Expect(k8sClient.Create(ctx, twd)).To(Succeed())
-		Expect(twd.Spec.Rollback).To(Equal(&RollbackConfig{StabilizationWindowSeconds: ptr(int32(3600))}))
+		Expect(twd.Spec.Rollback).To(Equal(&RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: time.Hour}}))
 	})
 
-	It("accepts a zero rollback.stabilizationWindowSeconds", func() {
+	It("accepts a zero rollback.detectionWindowDuration", func() {
 		twd := baseTWD("zero-rollback-window")
-		twd.Spec.Rollback = &RollbackConfig{StabilizationWindowSeconds: ptr(int32(0))}
+		twd.Spec.Rollback = &RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 0}}
 		Expect(k8sClient.Create(ctx, twd)).To(Succeed())
 	})
 
-	It("rejects a negative rollback.stabilizationWindowSeconds", func() {
+	It("rejects a negative rollback.detectionWindowDuration", func() {
 		twd := baseTWD("negative-rollback-window")
-		twd.Spec.Rollback = &RollbackConfig{StabilizationWindowSeconds: ptr(int32(-60))}
+		twd.Spec.Rollback = &RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: -time.Minute}}
 		err := k8sClient.Create(ctx, twd)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("spec.rollback.stabilizationWindowSeconds: Invalid value: -60: spec.rollback.stabilizationWindowSeconds in body should be greater than or equal to 0"))
+		Expect(err.Error()).To(ContainSubstring("detectionWindowDuration must not be negative"))
 	})
 
 	It("rejects gate.inputFrom with both configMapKeyRef and secretKeyRef set", func() {

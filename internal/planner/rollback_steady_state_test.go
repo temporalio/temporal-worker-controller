@@ -23,7 +23,7 @@ func TestGetVersionConfigDiff_NoRollbackWhenTargetIsAlreadyCurrent(t *testing.T)
 		},
 		{
 			name:         "beyond rollback window",
-			currentSince: defaults.RollbackStabilizationWindow + 30*time.Minute,
+			currentSince: defaults.RollbackDetectionWindow + 30*time.Minute,
 		},
 	}
 

@@ -5,6 +5,8 @@
 package v1alpha1
 
 import (
+	"time"
+
 	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -612,15 +614,23 @@ type RolloutStrategy struct {
 // WorkerDeployment. Rollback operations occur when the controller detects a new
 // target version that *previously* was the WorkerDeployment's current version.
 type RollbackConfig struct {
-	// StabilizationWindowSeconds specifies how recently, in seconds, a version must have
-	// last become current for a return to it to be treated as a rollback. A rollback routes
-	// all traffic to that version at once, regardless of the configured steps, without
-	// waiting for the gate. Set to 0 to disable rollback detection.
-	// Defaults to 1 hour (3600 seconds).
+	// DetectionWindowDuration is how recently a previously-current version must have stopped
+	// being current for a return to it to be treated as a rollback. A rollback routes all traffic
+	// to that version at once, without following the rollout steps or waiting for the gate.
+	// Set to 0s to disable rollback detection.
+	// Defaults to 1 hour.
 	// +optional
-	// +kubebuilder:default=3600
-	// +kubebuilder:validation:Minimum=0
-	StabilizationWindowSeconds *int32 `json:"stabilizationWindowSeconds,omitempty"`
+	// +kubebuilder:default="1h"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="detectionWindowDuration must not be negative"
+	DetectionWindowDuration *metav1.Duration `json:"detectionWindowDuration,omitempty"`
+}
+
+// DetectionWindow returns the rollback detection window, or the default when it is unset.
+func (c *RollbackConfig) DetectionWindow() time.Duration {
+	if c != nil && c.DetectionWindowDuration != nil {
+		return c.DetectionWindowDuration.Duration
+	}
+	return defaults.RollbackDetectionWindow
 }
 
 // SunsetStrategy defines strategy to apply when sunsetting k8s deployments of drained versions.

@@ -3957,11 +3957,12 @@ spec:
               rollback:
                 default: {}
                 properties:
-                  stabilizationWindowSeconds:
-                    default: 3600
-                    format: int32
-                    minimum: 0
-                    type: integer
+                  detectionWindowDuration:
+                    default: 1h
+                    type: string
+                    x-kubernetes-validations:
+                    - message: detectionWindowDuration must not be negative
+                      rule: duration(self) >= duration('0s')
                 type: object
               rollout:
                 properties:

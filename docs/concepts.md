@@ -122,7 +122,7 @@ Notes on gate inputs:
 
 ### Rollback Configuration
 Defines when a return to a previous version is treated as a rollback:
-- **stabilizationWindowSeconds**: How recently, in seconds, a version must have last become current for a return to it to be treated as a rollback. A rollback routes all traffic to that version at once, without following the rollout steps or waiting for the gate. Defaults to `3600`; `0` turns rollback detection off. See [Rollback Strategy](configuration.md#rollback-strategy)
+- **detectionWindowDuration**: How recently a previously-current version must have stopped being current for a return to it to be treated as a rollback. A rollback routes all traffic to that version at once, without following the rollout steps or waiting for the gate. Defaults to `1h`; `0s` turns rollback detection off. See [Rollback Strategy](configuration.md#rollback-strategy)
 
 ### Sunset Configuration
 Defines how Drained versions are cleaned up:

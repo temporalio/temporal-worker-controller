@@ -4505,6 +4505,8 @@ func TestIsRollbackScenario(t *testing.T) {
 	recentLastCurrentTime := time.Now().Add(-5 * time.Minute)
 	oldLastCurrentTime := time.Now().Add(-2 * time.Hour)
 	futureLastCurrentTime := time.Now().Add(5 * time.Second)
+	longAgoLastCurrentTime := time.Now().Add(-30 * 24 * time.Hour)
+	threeHoursAgo := time.Now().Add(-3 * time.Hour)
 
 	defaultConfig := &Config{
 		RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
@@ -4518,7 +4520,7 @@ func TestIsRollbackScenario(t *testing.T) {
 		expectedResult bool
 	}{
 		{
-			name: "rollback detected via LastCurrentTime within the default stabilization window",
+			name: "rollback detected via LastCurrentTime within the default detection window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4591,7 +4593,7 @@ func TestIsRollbackScenario(t *testing.T) {
 			expectedResult: false,
 		},
 		{
-			name: "rollout when version age exceeds the default stabilization window",
+			name: "rollout when version age exceeds the default detection window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4609,6 +4611,142 @@ func TestIsRollbackScenario(t *testing.T) {
 			},
 			config:         defaultConfig,
 			expectedResult: false,
+		},
+		{
+			name: "rollback detected when a long-current version was deactivated within the detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastCurrentTime:      &longAgoLastCurrentTime,
+						LastDeactivationTime: &recentLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: true,
+		},
+		{
+			name: "rollout when the version was deactivated outside the detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastCurrentTime:      &threeHoursAgo,
+						LastDeactivationTime: &oldLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: false,
+		},
+		{
+			name: "rollout when a never-current version was deactivated within the detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastDeactivationTime: &recentLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: false,
+		},
+		{
+			name: "rollback detected when a long-current version was just replaced by another version",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:         "build-v1",
+						LastCurrentTime: &longAgoLastCurrentTime,
+					},
+					"build-v2": {
+						BuildID:         "build-v2",
+						LastCurrentTime: &recentLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: true,
+		},
+		{
+			name: "rollout when a long-replaced version recently stopped ramping",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastCurrentTime:      &longAgoLastCurrentTime,
+						LastDeactivationTime: &recentLastCurrentTime,
+					},
+					"build-v2": {
+						BuildID:         "build-v2",
+						LastCurrentTime: &oldLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: false,
+		},
+		{
+			name: "rollback detected when the version that replaced the target later became current again",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastCurrentTime:      &longAgoLastCurrentTime,
+						LastDeactivationTime: &recentLastCurrentTime,
+					},
+					"build-v2": {
+						BuildID:         "build-v2",
+						LastCurrentTime: &futureLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: true,
 		},
 		{
 			name: "rollback skipped when rollout strategy is Manual",
@@ -4635,7 +4773,7 @@ func TestIsRollbackScenario(t *testing.T) {
 			expectedResult: false,
 		},
 		{
-			name: "rollback detected when version age is within a custom stabilization window",
+			name: "rollback detected when version age is within a custom detection window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4653,12 +4791,12 @@ func TestIsRollbackScenario(t *testing.T) {
 			},
 			config: &Config{
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
-				Rollback:        temporaliov1alpha1.RollbackConfig{StabilizationWindowSeconds: int32Ptr(7 * 24 * 3600)},
+				Rollback:        temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 7 * 24 * time.Hour}},
 			},
 			expectedResult: true,
 		},
 		{
-			name: "rollout when version age exceeds a custom stabilization window",
+			name: "rollout when version age exceeds a custom detection window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4676,12 +4814,12 @@ func TestIsRollbackScenario(t *testing.T) {
 			},
 			config: &Config{
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
-				Rollback:        temporaliov1alpha1.RollbackConfig{StabilizationWindowSeconds: int32Ptr(60)},
+				Rollback:        temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: time.Minute}},
 			},
 			expectedResult: false,
 		},
 		{
-			name: "rollout when the stabilization window is zero, even if the server clock is ahead",
+			name: "rollout when the detection window is zero, even if the server clock is ahead",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4699,7 +4837,7 @@ func TestIsRollbackScenario(t *testing.T) {
 			},
 			config: &Config{
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
-				Rollback:        temporaliov1alpha1.RollbackConfig{StabilizationWindowSeconds: int32Ptr(0)},
+				Rollback:        temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 0}},
 			},
 			expectedResult: false,
 		},

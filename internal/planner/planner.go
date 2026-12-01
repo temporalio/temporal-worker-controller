@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-logr/logr"
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
-	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	appsv1 "k8s.io/api/apps/v1"
@@ -1298,37 +1297,57 @@ func isRollbackScenario(
 	}
 
 	// Rollback detection is disabled with a zero window
-	window := rollbackStabilizationWindow(config.Rollback)
+	window := config.Rollback.DetectionWindow()
 	if window <= 0 {
 		return false
 	}
 
-	// The target version last became current outside the stabilization window, making it too old to trust immediate rollback
-	if time.Since(*targetVersionInfo.LastCurrentTime) > window {
-		l.Info("Skipping rollback: the version's last current time is outside the rollback stabilization window",
+	// The target version stopped being current outside the detection window, making it too old to trust immediate rollback
+	deactivatedAt := stoppedBeingCurrentAt(status.TargetVersion.BuildID, temporalState)
+	if time.Since(deactivatedAt) > window {
+		l.Info("Skipping rollback: the version stopped being current outside the rollback detection window",
 			"targetBuildID", status.TargetVersion.BuildID,
 			"lastCurrentTime", targetVersionInfo.LastCurrentTime,
-			"stabilizationWindow", window)
+			"lastDeactivationTime", targetVersionInfo.LastDeactivationTime,
+			"detectionWindow", window)
 		return false
 	}
 
-	// The target version became current within the stabilization window, so rollback immediately
-	l.Info("Detected rollback scenario using LastCurrentTime. "+
+	// The target version stopped being current within the detection window, so rollback immediately
+	l.Info("Detected rollback scenario. "+
 		"Warning: Auto-upgrade workflows that upgraded from a previous version to the current version may fail during this rollback, "+
 		"as they may not handle downgrades properly. Monitor workflow executions for failures.",
 		"targetBuildID", status.TargetVersion.BuildID,
-		"lastCurrentTime", targetVersionInfo.LastCurrentTime)
+		"lastCurrentTime", targetVersionInfo.LastCurrentTime,
+		"lastDeactivationTime", targetVersionInfo.LastDeactivationTime)
 
 	return true
 }
 
-// rollbackStabilizationWindow returns how recently a version must have become current to be eligible for rollback.
-// WorkerDeploymentSpec.Default fills the field, so the fallback only guards against an unset value.
-func rollbackStabilizationWindow(c temporaliov1alpha1.RollbackConfig) time.Duration {
-	if c.StabilizationWindowSeconds != nil {
-		return time.Duration(*c.StabilizationWindowSeconds) * time.Second
+// stoppedBeingCurrentAt returns the latest time at which a previously current version can have
+// stopped being current. Two values bound it from above: the version's LastDeactivationTime, which
+// is also set when it stops ramping, and the time the next version became current after it. Taking
+// the earlier of the two keeps an aborted ramp of a long-replaced version from looking like a recent
+// replacement. When neither is known, it falls back to LastCurrentTime. The caller must check that
+// the version's LastCurrentTime is set.
+func stoppedBeingCurrentAt(buildID string, temporalState *temporal.TemporalWorkerState) time.Time {
+	target := temporalState.Versions[buildID]
+	var stopped *time.Time
+	if target.LastDeactivationTime != nil {
+		stopped = target.LastDeactivationTime
 	}
-	return defaults.RollbackStabilizationWindow
+	for id, v := range temporalState.Versions {
+		if id == buildID || v.LastCurrentTime == nil || !v.LastCurrentTime.After(*target.LastCurrentTime) {
+			continue
+		}
+		if stopped == nil || v.LastCurrentTime.Before(*stopped) {
+			stopped = v.LastCurrentTime
+		}
+	}
+	if stopped == nil {
+		return *target.LastCurrentTime
+	}
+	return *stopped
 }
 
 // handleProgressiveRollout handles the progressive rollout strategy logic
