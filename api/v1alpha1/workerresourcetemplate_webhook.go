@@ -66,6 +66,18 @@ var ControllerOwnedMetricLabelKeys = []string{
 //     Configurable via workerResourceTemplate.allowedResources[*].kinds in values.yaml.
 //     Must be set; when empty or unset, all WorkerResourceTemplate kind submissions are rejected.
 func NewWorkerResourceTemplateValidator(mgr ctrl.Manager) *WorkerResourceTemplateValidator {
+	return &WorkerResourceTemplateValidator{
+		Client:                mgr.GetClient(),
+		RESTMapper:            mgr.GetRESTMapper(),
+		ControllerSAName:      os.Getenv("SERVICE_ACCOUNT_NAME"),
+		ControllerSANamespace: os.Getenv("POD_NAMESPACE"),
+		AllowedKinds:          AllowedKindsFromEnv(),
+	}
+}
+
+// AllowedKindsFromEnv parses the comma-separated ALLOWED_KINDS env var,
+// nil when unset or empty.
+func AllowedKindsFromEnv() []string {
 	var allowedKinds []string
 	if env := os.Getenv("ALLOWED_KINDS"); env != "" {
 		for _, p := range strings.Split(env, ",") {
@@ -74,13 +86,18 @@ func NewWorkerResourceTemplateValidator(mgr ctrl.Manager) *WorkerResourceTemplat
 			}
 		}
 	}
-	return &WorkerResourceTemplateValidator{
-		Client:                mgr.GetClient(),
-		RESTMapper:            mgr.GetRESTMapper(),
-		ControllerSAName:      os.Getenv("SERVICE_ACCOUNT_NAME"),
-		ControllerSANamespace: os.Getenv("POD_NAMESPACE"),
-		AllowedKinds:          allowedKinds,
+	return allowedKinds
+}
+
+// ValidateWorkerResourceTemplateSpecForApply replays the webhook's pure spec checks for
+// the apply path; an empty allowedKinds list rejects every kind.
+// HPAMatchLabelsStripTemporalPrefix is not replayed (auto-injection overwrites those keys).
+func ValidateWorkerResourceTemplateSpecForApply(spec WorkerResourceTemplateSpec, allowedKinds []string) error {
+	_, errs := validateWorkerResourceTemplateSpec(spec, allowedKinds, false)
+	if len(errs) == 0 {
+		return nil
 	}
+	return errs.ToAggregate()
 }
 
 // SetupWebhookWithManager registers the validating webhook with the manager.

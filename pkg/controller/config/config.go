@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 
+	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
 	sdkclient "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/log"
@@ -50,6 +51,9 @@ type Config struct {
 	// controller-managed external metric matchLabels in rendered
 	// WorkerResourceTemplates.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
+	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate
+	// objects; an empty list rejects every kind.
+	WRTAllowedKinds []string
 }
 
 // ConfigFromEnv returns a new Config struct popualated with any options read
@@ -58,6 +62,7 @@ func ConfigFromEnv() Config {
 	return Config{
 		PoolLogger: defaultPoolLogger(),
 		MaxDeploymentVersionsIneligibleForDeletion: GetControllerMaxDeploymentVersionsIneligibleForDeletion(),
+		WRTAllowedKinds: temporaliov1alpha1.AllowedKindsFromEnv(),
 	}
 }
 
@@ -135,5 +140,12 @@ func WithDisableRecoverPanic(disable bool) Option {
 func WithWRTHPAMatchLabelsStripTemporalPrefix(strip bool) Option {
 	return func(c *Config) {
 		c.WRTHPAMatchLabelsStripTemporalPrefix = strip
+	}
+}
+
+// WithWRTAllowedKinds sets the kinds permitted as WorkerResourceTemplate objects.
+func WithWRTAllowedKinds(kinds []string) Option {
+	return func(c *Config) {
+		c.WRTAllowedKinds = kinds
 	}
 }
