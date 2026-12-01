@@ -61,6 +61,14 @@ func startEnvtestSkipping(t *testing.T, skip ...string) *rest.Config {
 		if _, ok := skipSet[e.Name()]; ok {
 			continue
 		}
+		if e.Name() == deprecatedTWDCRD || e.Name() == deprecatedTCCRD {
+			// The deprecated CRDs ship a CEL rule that rejects creating new deprecated
+			// resources — only pre-existing ones may be migrated. Strip it from the test
+			// copies so tests can seed legacy objects, which is what the deprecated
+			// watches exist for; the rule itself is the api package's contract.
+			writeStrippedCRDCopy(t, filepath.Join(crdDir, e.Name()), filepath.Join(filtered, e.Name()))
+			continue
+		}
 		require.NoError(t, os.Link(filepath.Join(crdDir, e.Name()), filepath.Join(filtered, e.Name())))
 	}
 
@@ -72,6 +80,36 @@ func startEnvtestSkipping(t *testing.T, skip ...string) *rest.Config {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = testEnv.Stop() })
 	return cfg
+}
+
+// writeStrippedCRDCopy copies a deprecated CRD minus the CEL create-block entry:
+// its message line, the wrapped message continuation, optionalOldSelf, and rule
+// lines — plus the x-kubernetes-validations key itself when no rule remains.
+func writeStrippedCRDCopy(t *testing.T, src, dst string) {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	require.NoError(t, err)
+	var kept []string
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(line, "is deprecated and cannot be created") ||
+			trimmed == "optionalOldSelf: true" ||
+			trimmed == "rule: oldSelf.hasValue()" ||
+			trimmed == "WorkerDeployment instead." ||
+			trimmed == "instead." {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	var out []string
+	for i, line := range kept {
+		if strings.TrimSpace(line) == "x-kubernetes-validations:" && i+1 < len(kept) &&
+			!strings.HasPrefix(strings.TrimSpace(kept[i+1]), "- ") {
+			continue
+		}
+		out = append(out, line)
+	}
+	require.NoError(t, os.WriteFile(dst, []byte(strings.Join(out, "\n")), 0o600))
 }
 
 func testScheme(t *testing.T) *runtime.Scheme {
@@ -178,9 +216,8 @@ func TestFreshClusterAutoDetectsAndSkipsDeprecatedWatches(t *testing.T) {
 	assert.NotContains(t, logs, "kind source: *v1alpha1.TemporalConnection")
 }
 
-// Force-on: WithDisableDeprecatedTWD(false) wires the deprecated watch even when the
-// kind is absent — it never syncs, the loud consequence the override opts into.
-func TestWithDisableDeprecatedTWDFalseForcesWatchOnAbsentKind(t *testing.T) {
+// WithDisableDeprecatedTWD(false) is a no-op: an absent kind still auto-skips.
+func TestWithDisableDeprecatedTWDFalseIsNoOp(t *testing.T) {
 	cfg := startEnvtestSkipping(t, deprecatedTWDCRD, deprecatedTCCRD)
 	var logBuf syncBuffer
 	mgr := newEnvtestManager(t, cfg, &logBuf)
@@ -189,23 +226,10 @@ func TestWithDisableDeprecatedTWDFalseForcesWatchOnAbsentKind(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, c.SetupWithManager(mgr))
-	assert.False(t, c.Config.DisableDeprecatedTWD, "force-on must keep the deprecated watch wired")
-	runCtx, stop := context.WithCancel(context.Background())
-	t.Cleanup(stop)
-	go func() { _ = mgr.Start(runCtx) }()
-
-	// The event-source line is logged before the informer blocks on the unservable kind,
-	// so it is deterministic.
-	require.Eventually(t, func() bool {
-		return strings.Contains(logBuf.String(), "kind source: *v1alpha1.TemporalWorkerDeployment")
-	}, 30*time.Second, 200*time.Millisecond,
-		"force-on must actually wire the deprecated event source")
-	// The forced watch never syncs, so the controller never starts its workers.
-	require.Never(t, func() bool {
-		return strings.Contains(logBuf.String(), "Starting workers")
-	}, 10*time.Second, 200*time.Millisecond,
-		"forcing a watch for an absent kind must keep the controller from becoming functional")
-	assert.NotContains(t, logBuf.String(), "skipping deprecated watch")
+	assert.True(t, c.Config.DisableDeprecatedTWD, "absent kind must still resolve the watch to disabled")
+	runManager(t, mgr, &logBuf, 10*time.Second)
+	assert.NotContains(t, logBuf.String(), "kind source: *v1alpha1.TemporalWorkerDeployment")
+	assert.Contains(t, logBuf.String(), "skipping deprecated watch")
 }
 
 // Force-off: WithDisableDeprecatedTWD(true) skips the deprecated watch without probing.

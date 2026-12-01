@@ -946,9 +946,9 @@ func (r *WorkerDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 
-	// Auto-detect the deprecated kind unless WithDisableDeprecatedTWD set it explicitly;
-	// resolving the flag here skips both the watch and the migration when it is absent.
-	if !r.Config.DisableDeprecatedTWD && !r.Config.WatchDeprecatedTWD {
+	// Auto-detect the deprecated kind unless explicitly disabled; resolving the flag
+	// here skips both the watch and the migration when it is absent.
+	if !r.Config.DisableDeprecatedTWD {
 		if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
 			r.Config.DisableDeprecatedTWD = true
 		}

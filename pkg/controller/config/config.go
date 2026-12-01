@@ -49,9 +49,6 @@ type Config struct {
 	// reduce this value.
 	MaxDeploymentVersionsIneligibleForDeletion int32
 	DisableDeprecatedTWD                       bool
-	// WatchDeprecatedTWD forces the deprecated watch on even when the kind is not
-	// served (set by WithDisableDeprecatedTWD(false)); unset, the controller auto-detects.
-	WatchDeprecatedTWD bool
 	// DisableClusterConnections drops ClusterConnection support. Set when the
 	// manager is namespace-scoped: ClusterConnection is cluster-scoped, so a
 	// namespaced Role can never authorize listing it and the watch would retry
@@ -146,15 +143,15 @@ func WithMaxDeploymentVersionsIneligibleForDeletion(n int32) Option {
 	}
 }
 
-// WithDisableDeprecatedTWD explicitly overrides the default auto-detection of the
-// deprecated TemporalWorkerDeployment watch: disable=true skips the watch and the
-// legacy migration; disable=false forces the watch on even when the kind is not served.
-// Unset, the controller auto-detects. Applies only to the controller built by New; the
-// standalone deprecated-kind reconcilers always auto-detect.
+// WithDisableDeprecatedTWD skips the deprecated TemporalWorkerDeployment watch and
+// the legacy migration (disable=true). Unset or false, the controller auto-detects and
+// wires the watch only if the cluster serves the kind — the probe reads the same
+// RESTMapper the watch would be built against, so forcing the watch on an absent
+// kind is never useful and not supported. Applies only to the controller built by
+// New; the standalone deprecated-kind reconcilers always auto-detect.
 func WithDisableDeprecatedTWD(disable bool) Option {
 	return func(c *Config) {
 		c.DisableDeprecatedTWD = disable
-		c.WatchDeprecatedTWD = !disable
 	}
 }
 
