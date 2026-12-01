@@ -8,22 +8,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 )
 
-// Deprecated kinds are watched purely for legacy compatibility, so their watches are
-// opportunistic — "watch it if it's there": when the cluster does not serve the kind,
-// the watch is skipped and logged instead of failing startup. Current kinds
-// (WorkerDeployment, Connection, ClusterConnection, WorkerResourceTemplate) must keep
-// failing loudly when their CRDs are absent and deliberately do NOT use this helper.
+// Deprecated kinds are watched opportunistically for legacy compatibility: only they may
+// auto-skip when not served. Current kinds must fail loudly and never use this helper.
 
-// DeprecatedKindServed reports whether the manager's RESTMapper serves the kind of obj,
-// emitting the single authoritative skip line for the kind when it does not. Callers that
-// probe a kind already covered by another DeprecatedKindServed call site should use
-// kindServed instead, so a startup logs one skip line per kind.
+// DeprecatedKindServed reports whether the cluster serves the kind, logging the single
+// authoritative skip line when it does not. Use kindServed when another call site already
+// logs for the kind.
 func DeprecatedKindServed(mgr ctrl.Manager, obj client.Object) bool {
 	if kindServed(mgr, obj) {
 		return true
 	}
-	// kindServed only returns false when the GVK resolved, so this cannot fail here;
-	// guard anyway so a future change cannot crash the probe.
+	// Cannot fail here since kindServed returned false; guarded for future changes.
 	gvk, err := apiutil.GVKForObject(obj, mgr.GetScheme())
 	if err != nil {
 		gvk = schema.GroupVersionKind{}
@@ -32,10 +27,8 @@ func DeprecatedKindServed(mgr ctrl.Manager, obj client.Object) bool {
 	return false
 }
 
-// kindServed is the silent form of DeprecatedKindServed: it reports whether the manager's
-// RESTMapper serves the kind of obj without logging. Only NoKindMatchError is treated as
-// "not served"; any other outcome keeps the caller wiring the watch so that real failures
-// surface loudly.
+// kindServed is the silent form of DeprecatedKindServed. Only NoKindMatchError counts as
+// not served; other errors keep the watch wired so failures stay loud.
 func kindServed(mgr ctrl.Manager, obj client.Object) bool {
 	gvk, err := apiutil.GVKForObject(obj, mgr.GetScheme())
 	if err != nil {
@@ -46,8 +39,6 @@ func kindServed(mgr ctrl.Manager, obj client.Object) bool {
 		if meta.IsNoMatchError(err) {
 			return false
 		}
-		// Unexpected mapper errors are not "absent"; keep the watch wired so failures
-		// surface loudly rather than silently skipping a kind that may exist.
 	}
 	return true
 }

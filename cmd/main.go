@@ -139,10 +139,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// The controller self-detects which deprecated kinds (temporalworkerdeployments,
-	// temporalconnections) the cluster serves via the manager's RESTMapper, and skips their
-	// watches when absent. No probe is needed here.
-
 	// Resolve the controller identity up front: the prefix comes from the
 	// environment and the suffix from the controller namespace's UID. The
 	// identity is injected explicitly via WithControllerIdentity rather than
