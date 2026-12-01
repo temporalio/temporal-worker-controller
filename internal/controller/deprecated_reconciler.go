@@ -152,6 +152,11 @@ func setOrReplaceCondition(conditions *[]metav1.Condition, cond metav1.Condition
 }
 
 func (r *DeprecatedTWDReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	// The deprecated kind is watched opportunistically for legacy compatibility:
+	// skip registration entirely on clusters that do not serve the CRD.
+	if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
+		return nil
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&temporaliov1alpha1.TemporalWorkerDeployment{}).
 		Named("deprecated-twd").

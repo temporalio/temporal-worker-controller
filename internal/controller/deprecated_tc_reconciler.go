@@ -117,6 +117,11 @@ func (r *DeprecatedTCReconciler) Reconcile(ctx context.Context, req ctrl.Request
 }
 
 func (r *DeprecatedTCReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	// The deprecated kind is watched opportunistically for legacy compatibility:
+	// skip registration entirely on clusters that do not serve the CRD.
+	if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalConnection{}) {
+		return nil
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&temporaliov1alpha1.TemporalConnection{}).
 		// A Connection is the replacement for the same-named TemporalConnection,

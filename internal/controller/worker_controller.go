@@ -946,6 +946,17 @@ func (r *WorkerDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 
+	// Deprecated TemporalWorkerDeployment support is opportunistic: unless explicitly
+	// overridden via WithDisableDeprecatedTWD, auto-detect via the manager's RESTMapper
+	// whether the cluster serves the deprecated kind, and resolve the flag once here so
+	// both the migration watch and the legacy migration are skipped when it is absent.
+	// An explicitly forced-on watch (WithDisableDeprecatedTWD(false)) is never probed.
+	if !r.Config.DisableDeprecatedTWD && !r.Config.WatchDeprecatedTWD {
+		if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
+			r.Config.DisableDeprecatedTWD = true
+		}
+	}
+
 	recoverPanic := !r.Config.DisableRecoverPanic
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&temporaliov1alpha1.WorkerDeployment{}).
