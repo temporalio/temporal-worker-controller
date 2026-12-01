@@ -139,6 +139,8 @@ type WorkflowConfig struct {
 type Config struct {
 	// RolloutStrategy to use
 	RolloutStrategy temporaliov1alpha1.RolloutStrategy
+	// Rollback configures rollback detection
+	Rollback temporaliov1alpha1.RollbackConfig
 	// WRTHPAMatchLabelsStripTemporalPrefix removes the "temporal_" prefix from
 	// controller-managed external metric matchLabels.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
@@ -1296,21 +1298,21 @@ func isRollbackScenario(
 	}
 
 	// Rollback detection is disabled with a zero window
-	window := rollbackWindow(config.RolloutStrategy)
+	window := rollbackStabilizationWindow(config.Rollback)
 	if window <= 0 {
 		return false
 	}
 
-	// The target version was last current outside the rollback window, making it too old to trust immediate rollback
+	// The target version last became current outside the stabilization window, making it too old to trust immediate rollback
 	if time.Since(*targetVersionInfo.LastCurrentTime) > window {
-		l.Info("Skipping rollback: the version's last current time is outside the rollback window",
+		l.Info("Skipping rollback: the version's last current time is outside the rollback stabilization window",
 			"targetBuildID", status.TargetVersion.BuildID,
 			"lastCurrentTime", targetVersionInfo.LastCurrentTime,
-			"rollbackWindow", window)
+			"stabilizationWindow", window)
 		return false
 	}
 
-	// The target version was current within the rollback window, so rollback immediately
+	// The target version became current within the stabilization window, so rollback immediately
 	l.Info("Detected rollback scenario using LastCurrentTime. "+
 		"Warning: Auto-upgrade workflows that upgraded from a previous version to the current version may fail during this rollback, "+
 		"as they may not handle downgrades properly. Monitor workflow executions for failures.",
@@ -1320,13 +1322,13 @@ func isRollbackScenario(
 	return true
 }
 
-// rollbackWindow returns how recently a version must have been current to be eligible for rollback.
+// rollbackStabilizationWindow returns how recently a version must have become current to be eligible for rollback.
 // WorkerDeploymentSpec.Default fills the field, so the fallback only guards against an unset value.
-func rollbackWindow(s temporaliov1alpha1.RolloutStrategy) time.Duration {
-	if s.RollbackWindow != nil {
-		return s.RollbackWindow.Duration
+func rollbackStabilizationWindow(c temporaliov1alpha1.RollbackConfig) time.Duration {
+	if c.StabilizationWindowSeconds != nil {
+		return time.Duration(*c.StabilizationWindowSeconds) * time.Second
 	}
-	return defaults.RollbackWindow
+	return defaults.RollbackStabilizationWindow
 }
 
 // handleProgressiveRollout handles the progressive rollout strategy logic

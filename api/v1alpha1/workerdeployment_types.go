@@ -119,6 +119,11 @@ type WorkerDeploymentSpec struct {
 	// How to manage sunsetting drained versions.
 	SunsetStrategy SunsetStrategy `json:"sunset"`
 
+	// How to handle a return to a previously current version.
+	// +optional
+	// +kubebuilder:default={}
+	Rollback *RollbackConfig `json:"rollback,omitempty"`
+
 	// WorkerOptions configures the worker's connection to Temporal.
 	WorkerOptions WorkerOptions `json:"workerOptions"`
 }
@@ -601,15 +606,21 @@ type RolloutStrategy struct {
 	// +optional
 	// +kubebuilder:validation:MaxItems=20
 	Steps []RolloutStep `json:"steps,omitempty" protobuf:"bytes,3,rep,name=steps"`
+}
 
-	// RollbackWindow specifies how recently a version must have last become current for a return to it
-	// to be treated as a rollback. A rollback routes all traffic to that version at once, regardless of
-	// the configured steps, without waiting for the gate. Set to 0s to disable rollback detection.
-	// Defaults to 1 hour.
+// RollbackConfig describes desired configuration for rollback operations on the
+// WorkerDeployment. Rollback operations occur when the controller detects a new
+// target version that *previously* was the WorkerDeployment's current version.
+type RollbackConfig struct {
+	// StabilizationWindowSeconds specifies how recently, in seconds, a version must have
+	// last become current for a return to it to be treated as a rollback. A rollback routes
+	// all traffic to that version at once, regardless of the configured steps, without
+	// waiting for the gate. Set to 0 to disable rollback detection.
+	// Defaults to 1 hour (3600 seconds).
 	// +optional
-	// +kubebuilder:default="1h"
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="rollbackWindow must not be negative"
-	RollbackWindow *metav1.Duration `json:"rollbackWindow,omitempty"`
+	// +kubebuilder:default=3600
+	// +kubebuilder:validation:Minimum=0
+	StabilizationWindowSeconds *int32 `json:"stabilizationWindowSeconds,omitempty"`
 }
 
 // SunsetStrategy defines strategy to apply when sunsetting k8s deployments of drained versions.

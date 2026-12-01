@@ -4518,7 +4518,7 @@ func TestIsRollbackScenario(t *testing.T) {
 		expectedResult bool
 	}{
 		{
-			name: "rollback detected via LastCurrentTime within MaxVersionAge",
+			name: "rollback detected via LastCurrentTime within the default stabilization window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4591,7 +4591,7 @@ func TestIsRollbackScenario(t *testing.T) {
 			expectedResult: false,
 		},
 		{
-			name: "rollout when version age exceeds MaxVersionAge",
+			name: "rollout when version age exceeds the default stabilization window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4635,7 +4635,7 @@ func TestIsRollbackScenario(t *testing.T) {
 			expectedResult: false,
 		},
 		{
-			name: "rollback detected when version age is within a custom RollbackWindow",
+			name: "rollback detected when version age is within a custom stabilization window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4652,15 +4652,13 @@ func TestIsRollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
-				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
-					Strategy:       temporaliov1alpha1.UpdateAllAtOnce,
-					RollbackWindow: &metav1.Duration{Duration: 7 * 24 * time.Hour},
-				},
+				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				Rollback:        temporaliov1alpha1.RollbackConfig{StabilizationWindowSeconds: int32Ptr(7 * 24 * 3600)},
 			},
 			expectedResult: true,
 		},
 		{
-			name: "rollout when version age exceeds a custom RollbackWindow",
+			name: "rollout when version age exceeds a custom stabilization window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4677,15 +4675,13 @@ func TestIsRollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
-				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
-					Strategy:       temporaliov1alpha1.UpdateAllAtOnce,
-					RollbackWindow: &metav1.Duration{Duration: time.Minute},
-				},
+				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				Rollback:        temporaliov1alpha1.RollbackConfig{StabilizationWindowSeconds: int32Ptr(60)},
 			},
 			expectedResult: false,
 		},
 		{
-			name: "rollout when RollbackWindow is zero, even if the server clock is ahead",
+			name: "rollout when the stabilization window is zero, even if the server clock is ahead",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4702,10 +4698,8 @@ func TestIsRollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
-				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
-					Strategy:       temporaliov1alpha1.UpdateAllAtOnce,
-					RollbackWindow: &metav1.Duration{Duration: 0},
-				},
+				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				Rollback:        temporaliov1alpha1.RollbackConfig{StabilizationWindowSeconds: int32Ptr(0)},
 			},
 			expectedResult: false,
 		},

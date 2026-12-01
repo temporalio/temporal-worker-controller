@@ -115,17 +115,23 @@ rollout:
 
 ## Rollback Strategy
 
-The controller automatically detects rollbacks: if the target version last became the current version within the rollback window (1 hour by default), it immediately routes 100% of traffic back to that version (AllAtOnce), regardless of the configured rollout strategy. A rollback does not wait for the gate workflow to succeed. This means setting your target version back to a prior build ID is enough to trigger a rollback — no special action or configuration required.
+The controller automatically detects rollbacks: if the target version last became the current version within the rollback stabilization window (1 hour by default), it immediately routes 100% of traffic back to that version (AllAtOnce), regardless of the configured rollout strategy. A rollback does not wait for the gate workflow to succeed. This means setting your target version back to a prior build ID is enough to trigger a rollback — no special action or configuration required.
 
-The window is set with `rollout.rollbackWindow`. It is measured from the time the version last became current, not from the time it was replaced, so it has to cover both how long the previous version stayed current and how long the rollout of the new version takes. Raise it when your rollouts span days or weeks. Set it to `0s` to disable rollback detection, so every change of the target version goes through the configured rollout strategy:
+The window is set with `rollback.stabilizationWindowSeconds`. It is measured from the time the version last became current, not from the time it was replaced, so it has to cover both how long the previous version stayed current and how long the rollout of the new version takes. Raise it when your rollouts span days or weeks. A version can only be rolled back to while the controller still tracks it: once it has been Drained for `sunset.scaledownDelay` plus `sunset.deleteDelay` (25 hours by default), it is deleted, and a return to it is a normal rollout whatever the window. Raise those delays too if you need a longer window.
+
+Set it to `0` to turn rollback detection off. A return to a previous version is then rolled out with the configured strategy, like any other change.
 
 ```yaml
 rollout:
   strategy: Progressive
-  rollbackWindow: 720h  # Treat a return to any version that became current in the last 30 days as a rollback
   steps:
     - rampPercentage: 10
       pauseDuration: 24h
+rollback:
+  stabilizationWindowSeconds: 604800  # Treat a return to any version that became current in the last 7 days as a rollback
+sunset:
+  scaledownDelay: 24h
+  deleteDelay: 168h  # Keep drained versions long enough to roll back to them
 ```
 
 > **Note:** Rollback is suppressed when the rollout strategy is `Manual`, since manual mode implies full user control.
