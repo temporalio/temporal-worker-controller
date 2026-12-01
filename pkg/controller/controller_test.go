@@ -200,9 +200,9 @@ func TestWithDisableDeprecatedTWDFalseForcesWatchOnAbsentKind(t *testing.T) {
 
 	c, err := pkgcontroller.New(mgr, pkgcontroller.WithDisableDeprecatedTWD(false))
 	require.NoError(t, err)
-	assert.False(t, c.Config.DisableDeprecatedTWD, "force-on must keep the deprecated watch wired")
 
 	require.NoError(t, c.SetupWithManager(mgr))
+	assert.False(t, c.Config.DisableDeprecatedTWD, "force-on must keep the deprecated watch wired")
 	runCtx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go func() { _ = mgr.Start(runCtx) }()
@@ -246,15 +246,18 @@ func TestWithDisableDeprecatedTWDTrueSkipsWatch(t *testing.T) {
 // deprecated reconcilers act on their resources (migration-guard finalizer added).
 func TestDeprecatedWatchesWiredWhenKindsServed(t *testing.T) {
 	cfg := startEnvtestSkipping(t)
-	mgr := newEnvtestManager(t, cfg, nil)
+	var logBuf syncBuffer
+	mgr := newEnvtestManager(t, cfg, &logBuf)
 
 	c, err := pkgcontroller.New(mgr)
 	require.NoError(t, err)
-	assert.False(t, c.Config.DisableDeprecatedTWD, "served kind must keep the deprecated watch wired")
 	assert.True(t, internalcontroller.DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}))
 	assert.True(t, internalcontroller.DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalConnection{}))
 
 	setupAllControllers(t, mgr, c)
+	// Auto-detection ran in SetupWithManager: a served kind must resolve to keeping the
+	// deprecated watch wired.
+	assert.False(t, c.Config.DisableDeprecatedTWD, "served kind must keep the deprecated watch wired")
 
 	runCtx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
@@ -262,6 +265,20 @@ func TestDeprecatedWatchesWiredWhenKindsServed(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return mgr.GetCache().WaitForCacheSync(context.Background())
 	}, 10*time.Second, 100*time.Millisecond, "manager cache must sync")
+
+	// The workerdeployment controller itself must keep its deprecated TemporalWorkerDeployment
+	// watch wired on a served cluster. Match the controller name on the same line so the
+	// deprecated-twd reconciler's identical source line does not satisfy this check.
+	require.Eventually(t, func() bool {
+		for _, line := range strings.Split(logBuf.String(), "\n") {
+			if strings.Contains(line, "kind source: *v1alpha1.TemporalWorkerDeployment") &&
+				strings.Contains(line, `"controller": "workerdeployment"`) {
+				return true
+			}
+		}
+		return false
+	}, 30*time.Second, 200*time.Millisecond,
+		"the workerdeployment controller must keep its deprecated TWD watch on a served cluster")
 
 	// Creating deprecated resources must trigger their reconcilers (finalizer added),
 	// proving the deprecated watches were wired and are delivering events.
@@ -310,9 +327,9 @@ func TestCurrentKindAbsenceFailsLoudly(t *testing.T) {
 
 	c, err := pkgcontroller.New(mgr)
 	require.NoError(t, err)
-	assert.False(t, c.Config.DisableDeprecatedTWD, "deprecated kinds are served here; only the current kind is missing")
 
 	require.NoError(t, c.SetupWithManager(mgr))
+	assert.False(t, c.Config.DisableDeprecatedTWD, "deprecated kinds are served here; only the current kind is missing")
 	runCtx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go func() { _ = mgr.Start(runCtx) }()

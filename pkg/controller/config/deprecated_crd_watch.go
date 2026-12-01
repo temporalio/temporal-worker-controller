@@ -24,7 +24,10 @@ type DeprecatedCRDWatches struct {
 	TemporalConnections       bool
 }
 
-// DetectDeprecatedCRDWatches returns which deprecated CRDs can be listed and watched in every configured namespace.
+// DetectDeprecatedCRDWatches returns which deprecated CRDs can be listed and watched in every
+// configured namespace. The controller no longer needs this probe (it self-detects deprecated
+// kinds against the manager's RESTMapper during SetupWithManager), but it remains available
+// to embedders that want the same point-in-time check.
 func DetectDeprecatedCRDWatches(
 	ctx context.Context,
 	client dynamic.Interface,
