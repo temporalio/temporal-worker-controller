@@ -4085,6 +4085,87 @@ func TestGetWorkerResourceApplies_StripsTemporalMetricLabelPrefix(t *testing.T) 
 	assert.NotContains(t, matchLabels, "temporal_namespace")
 }
 
+func TestGetWorkerResourceApplies_WPAMetricSelectorInjection(t *testing.T) {
+	// Watermark Pod Autoscaler (datadoghq.com/v1alpha1) shaped WRT: the label selector
+	// lives at spec.metrics[*].external.metricSelector instead of the HPA's
+	// external.metric.selector.
+	wpaSpec := map[string]interface{}{
+		"apiVersion": "datadoghq.com/v1alpha1",
+		"kind":       "WatermarkPodAutoscaler",
+		"spec": map[string]interface{}{
+			"metrics": []interface{}{
+				map[string]interface{}{
+					"type": "External",
+					"external": map[string]interface{}{
+						"metric":         map[string]interface{}{"name": "approximate_backlog_count"},
+						"metricSelector": map[string]interface{}{"matchLabels": map[string]interface{}{}}, // {} = opt in to auto-injection
+					},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(wpaSpec)
+	require.NoError(t, err)
+	wrt := temporaliov1alpha1.WorkerResourceTemplate{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-wpa", Namespace: "default"},
+		Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
+			WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: "my-worker"},
+			Template:            runtime.RawExtension{Raw: raw},
+		},
+	}
+	k8sState := &k8s.DeploymentState{
+		Deployments: map[string]*appsv1.Deployment{
+			"build-abc": createDeploymentWithUID("my-worker-build-abc", "uid-abc"),
+		},
+	}
+
+	tests := []struct {
+		name        string
+		stripPrefix bool
+		matchLabels map[string]string
+	}{
+		{
+			name:        "temporal_ prefix kept",
+			stripPrefix: false,
+			matchLabels: map[string]string{
+				"temporal_worker_deployment_name": "default_my-worker",
+				"temporal_worker_build_id":        "build-abc",
+				"temporal_namespace":              "test-temporal-ns",
+			},
+		},
+		{
+			name:        "temporal_ prefix stripped",
+			stripPrefix: true,
+			matchLabels: map[string]string{
+				"worker_deployment_name": "default_my-worker",
+				"worker_build_id":        "build-abc",
+				"namespace":              "test-temporal-ns",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			applies := getWorkerResourceApplies(
+				logr.Discard(),
+				[]temporaliov1alpha1.WorkerResourceTemplate{wrt},
+				k8sState,
+				"test-temporal-ns",
+				nil,
+				nil,
+				tc.stripPrefix,
+			)
+			require.Len(t, applies, 1)
+			metrics := applies[0].Resource.Object["spec"].(map[string]interface{})["metrics"].([]interface{})
+			matchLabels := metrics[0].(map[string]interface{})["external"].(map[string]interface{})["metricSelector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
+			for k, v := range tc.matchLabels {
+				assert.Equal(t, v, matchLabels[k], "injected matchLabels[%q]", k)
+			}
+			assert.Len(t, matchLabels, len(tc.matchLabels), "no extra keys should be injected")
+		})
+	}
+}
+
 // createTestWRTWithInvalidTemplate builds a WRT whose spec.template contains invalid json
 // template, causing RenderWorkerResourceTemplate to return an error.
 func createTestWRTWithInvalidTemplate(name, workerDeploymentRefName string) temporaliov1alpha1.WorkerResourceTemplate {
