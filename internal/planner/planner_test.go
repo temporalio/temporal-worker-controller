@@ -4097,7 +4097,7 @@ func TestGetWorkerResourceApplies_WPAMetricSelectorInjection(t *testing.T) {
 				map[string]interface{}{
 					"type": "External",
 					"external": map[string]interface{}{
-						"metric":         map[string]interface{}{"name": "approximate_backlog_count"},
+						"metricName":     "approximate_backlog_count",
 						"metricSelector": map[string]interface{}{"matchLabels": map[string]interface{}{}}, // {} = opt in to auto-injection
 					},
 				},

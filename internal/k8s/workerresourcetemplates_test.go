@@ -357,7 +357,7 @@ func TestAutoInjectFields_WPAMetricSelector(t *testing.T) {
 		return map[string]interface{}{
 			"type": "External",
 			"external": map[string]interface{}{
-				"metric":         map[string]interface{}{"name": "temporal_approximate_backlog_count"},
+				"metricName":     "temporal_approximate_backlog_count",
 				"metricSelector": map[string]interface{}{"matchLabels": matchLabels},
 			},
 		}
@@ -402,7 +402,7 @@ func TestAutoInjectFields_WPAMetricSelector(t *testing.T) {
 				map[string]interface{}{
 					"type": "External",
 					"external": map[string]interface{}{
-						"metric":         map[string]interface{}{"name": "temporal_approximate_backlog_count"},
+						"metricName":     "temporal_approximate_backlog_count",
 						"metricSelector": map[string]interface{}{},
 					},
 				},
@@ -419,7 +419,7 @@ func TestAutoInjectFields_WPAMetricSelector(t *testing.T) {
 			"metrics": []interface{}{
 				map[string]interface{}{
 					"type":     "External",
-					"external": map[string]interface{}{"metric": map[string]interface{}{"name": "some_metric"}},
+					"external": map[string]interface{}{"metricName": "some_metric"},
 				},
 			},
 		}
@@ -437,18 +437,6 @@ func TestAutoInjectFields_WPAMetricSelector(t *testing.T) {
 		assert.Equal(t, "default_my-worker", hpaML["temporal_worker_deployment_name"])
 		// WPA entry (index 1) gets labels on its path.
 		assertInjected(t, wpaMatchLabels(t, spec, 1))
-	})
-
-	t.Run("spec.metrics as a single object (WPA CRD form) is injected", func(t *testing.T) {
-		spec := map[string]interface{}{"metrics": wpaEntry(map[string]interface{}{})}
-		autoInjectFields(spec, "my-worker-abc123", "my-worker", "abc123", "my-temporal-ns", podLabels, metricLabels)
-		entry := spec["metrics"].(map[string]interface{})
-		sel := entry["external"].(map[string]interface{})["metricSelector"].(map[string]interface{})
-		ml, ok := sel["matchLabels"].(map[string]interface{})
-		require.True(t, ok)
-		assert.Equal(t, "default_my-worker", ml["temporal_worker_deployment_name"])
-		assert.Equal(t, "abc123", ml["temporal_worker_build_id"])
-		assert.Equal(t, "my-ns", ml["temporal_namespace"])
 	})
 
 	t.Run("no-op when metricSelectorLabels is nil", func(t *testing.T) {

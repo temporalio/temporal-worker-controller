@@ -207,8 +207,7 @@ func substituteMetricTemplateString(s string, vars map[string]string) string {
 //     (temporal_worker_deployment_name, build_id, temporal_namespace) are merged in whenever
 //     matchLabels is present (including {}). User labels like task_type coexist.
 //     If matchLabels is absent, no injection occurs for that metric entry. Both shapes
-//     may coexist in the same metrics list, and a spec.metrics given as a single object
-//     (the WPA CRD form) is treated as a one-entry list.
+//     may coexist in the same metrics list.
 //
 //   - spec.triggers[*].metadata (KEDA ScaledObject): for triggers of type "temporal",
 //     workerDeploymentName, workerDeploymentBuildId, and namespace are set whenever
@@ -264,20 +263,15 @@ func stripMetricLabelPrefix(labels map[string]string, prefix string) map[string]
 //   - HPA (autoscaling/v2): metrics[*].external.metric.selector.matchLabels
 //   - Watermark Pod Autoscaler (datadoghq.com/v1alpha1):
 //     metrics[*].external.metricSelector.matchLabels
-//
-// The WPA CRD may also declare spec.metrics as a single object rather than a list; that
-// form is treated as a one-entry list.
 func appendMetricsMatchLabelSelector(spec map[string]interface{}, metricSelectorLabels map[string]string) {
-	switch typed := spec["metrics"].(type) {
-	case []interface{}:
-		for _, m := range typed {
-			if entry, ok := m.(map[string]interface{}); ok {
-				appendMetricEntryMatchLabels(entry, metricSelectorLabels)
-			}
+	metrics, ok := spec["metrics"].([]interface{})
+	if !ok {
+		return
+	}
+	for _, m := range metrics {
+		if entry, ok := m.(map[string]interface{}); ok {
+			appendMetricEntryMatchLabels(entry, metricSelectorLabels)
 		}
-	case map[string]interface{}:
-		// WPA CRD form: spec.metrics is a single object.
-		appendMetricEntryMatchLabels(typed, metricSelectorLabels)
 	}
 }
 
