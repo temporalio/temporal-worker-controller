@@ -195,7 +195,7 @@ func TestFreshClusterAutoDetectsAndSkipsDeprecatedWatches(t *testing.T) {
 	var logBuf syncBuffer
 	mgr := newEnvtestManager(t, cfg, &logBuf)
 
-	c, err := pkgcontroller.New(mgr)
+	c, err := pkgcontroller.New(mgr, pkgcontroller.WithControllerIdentity("test", "test"))
 	require.NoError(t, err)
 
 	setupAllControllers(t, mgr, c)
@@ -222,7 +222,7 @@ func TestWithDisableDeprecatedTWDFalseIsNoOp(t *testing.T) {
 	var logBuf syncBuffer
 	mgr := newEnvtestManager(t, cfg, &logBuf)
 
-	c, err := pkgcontroller.New(mgr, pkgcontroller.WithDisableDeprecatedTWD(false))
+	c, err := pkgcontroller.New(mgr, pkgcontroller.WithControllerIdentity("test", "test"), pkgcontroller.WithDisableDeprecatedTWD(false))
 	require.NoError(t, err)
 
 	require.NoError(t, c.SetupWithManager(mgr))
@@ -238,7 +238,7 @@ func TestWithDisableDeprecatedTWDTrueSkipsWatch(t *testing.T) {
 	var logBuf syncBuffer
 	mgr := newEnvtestManager(t, cfg, &logBuf)
 
-	c, err := pkgcontroller.New(mgr, pkgcontroller.WithDisableDeprecatedTWD(true))
+	c, err := pkgcontroller.New(mgr, pkgcontroller.WithControllerIdentity("test", "test"), pkgcontroller.WithDisableDeprecatedTWD(true))
 	require.NoError(t, err)
 	assert.True(t, c.Config.DisableDeprecatedTWD)
 
@@ -255,7 +255,7 @@ func TestDeprecatedWatchesWiredWhenKindsServed(t *testing.T) {
 	var logBuf syncBuffer
 	mgr := newEnvtestManager(t, cfg, &logBuf)
 
-	c, err := pkgcontroller.New(mgr)
+	c, err := pkgcontroller.New(mgr, pkgcontroller.WithControllerIdentity("test", "test"))
 	require.NoError(t, err)
 	assert.True(t, internalcontroller.DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}))
 	assert.True(t, internalcontroller.DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalConnection{}))
@@ -327,7 +327,7 @@ func TestCurrentKindAbsenceFailsLoudly(t *testing.T) {
 	var logBuf syncBuffer
 	mgr := newEnvtestManager(t, cfg, &logBuf)
 
-	c, err := pkgcontroller.New(mgr)
+	c, err := pkgcontroller.New(mgr, pkgcontroller.WithControllerIdentity("test", "test"))
 	require.NoError(t, err)
 
 	require.NoError(t, c.SetupWithManager(mgr))
