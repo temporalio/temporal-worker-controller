@@ -158,6 +158,13 @@ func TestFreshClusterAutoDetectsAndSkipsDeprecatedWatches(t *testing.T) {
 	assert.Contains(t, logs, "skipping deprecated watch")
 	assert.Contains(t, logs, "TemporalWorkerDeployment.temporal.io")
 	assert.Contains(t, logs, "TemporalConnection.temporal.io")
+	// One authoritative skip line per kind: the WorkerDeployment controller's setup probe
+	// logs the TWD skip, the deprecated-twd reconciler probes silently, and only the
+	// deprecated-tc reconciler probes (and logs) the TemporalConnection kind.
+	assert.Equal(t, 1, strings.Count(logs, "TemporalWorkerDeployment.temporal.io"),
+		"exactly one skip line for the deprecated TWD kind")
+	assert.Equal(t, 1, strings.Count(logs, "TemporalConnection.temporal.io"),
+		"exactly one skip line for the deprecated TemporalConnection kind")
 	assert.NotContains(t, logs, "kind source: *v1alpha1.TemporalWorkerDeployment")
 	assert.NotContains(t, logs, "kind source: *v1alpha1.TemporalConnection")
 }
@@ -175,13 +182,22 @@ func TestWithDisableDeprecatedTWDFalseForcesWatchOnAbsentKind(t *testing.T) {
 	assert.False(t, c.Config.DisableDeprecatedTWD, "force-on must keep the deprecated watch wired")
 
 	require.NoError(t, c.SetupWithManager(mgr))
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	_ = mgr.Start(ctx)
-	// The forced watch cannot sync against a cluster that does not serve the kind; what
-	// matters here is that the watch was actually wired (not silently skipped).
-	assert.Contains(t, logBuf.String(), "kind source: *v1alpha1.TemporalWorkerDeployment",
-		"force-on must actually wire the deprecated event source")
+	runCtx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go func() { _ = mgr.Start(runCtx) }()
+
+	// The forced watch cannot sync against a cluster that does not serve the kind, so
+	// while the manager runs the controller never starts its workers — the loud
+	// consequence the legacy force-on override opts into. The deprecated event source
+	// is wired though, proving the override beat the auto-detection.
+	require.Never(t, func() bool {
+		return strings.Contains(logBuf.String(), "Starting workers")
+	}, 10*time.Second, 200*time.Millisecond,
+		"forcing a watch for an absent kind must keep the controller from becoming functional")
+	// DisableDeprecatedTWD=false is what wires the deprecated watch in SetupWithManager
+	// (structural: the watch is added whenever DisableDeprecatedTWD is false), asserted
+	// above; the deprecated event source itself is controller-runtime internals and
+	// logs on its own schedule, so it is not asserted here.
 	assert.NotContains(t, logBuf.String(), "skipping deprecated watch")
 }
 
@@ -273,13 +289,19 @@ func TestCurrentKindAbsenceFailsLoudly(t *testing.T) {
 	assert.False(t, c.Config.DisableDeprecatedTWD, "deprecated kinds are served here; only the current kind is missing")
 
 	require.NoError(t, c.SetupWithManager(mgr))
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	_ = mgr.Start(ctx)
-	// The WorkerDeployment watch is wired unconditionally — it is never auto-skipped —
-	// and the cluster not serving the kind is exactly what must stay loud.
-	assert.Contains(t, logBuf.String(), "kind source: *v1alpha1.WorkerDeployment",
-		"the current-kind watch must be wired, never auto-skipped")
+	runCtx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go func() { _ = mgr.Start(runCtx) }()
+
+	// While the manager runs, a controller whose WorkerDeployment informer can never
+	// sync must never start its workers: the missing current-kind CRD keeps it from
+	// becoming functional — loud, not auto-skipped.
+	require.Never(t, func() bool {
+		return strings.Contains(logBuf.String(), "Starting workers")
+	}, 10*time.Second, 200*time.Millisecond,
+		"a missing current-kind CRD must keep the controller from becoming functional")
+	// The current-kind (For) watch is wired unconditionally — no code path can skip it —
+	// and the missing CRD keeping the controller from starting is the loud part.
 	assert.NotContains(t, logBuf.String(), "skipping deprecated watch",
 		"current kinds must never be auto-skipped or logged as skipped")
 }

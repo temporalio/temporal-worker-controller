@@ -155,7 +155,9 @@ func WithMaxDeploymentVersionsIneligibleForDeletion(n int32) Option {
 // migration, for clusters that do not have the CRD installed. disable=false forces the
 // watch on even when the RESTMapper reports the kind absent, for legacy deployments
 // where probing misreports it. When the option is not used, the controller auto-detects
-// and wires the watch only if the cluster serves the kind.
+// and wires the watch only if the cluster serves the kind. The override applies only to
+// the controller built by New; the standalone deprecated-kind reconcilers always
+// auto-detect when they are registered with their SetupWithManager.
 func WithDisableDeprecatedTWD(disable bool) Option {
 	return func(c *Config) {
 		c.DisableDeprecatedTWD = disable
