@@ -55,13 +55,6 @@ func (s *WorkerDeploymentSpec) Default(ctx context.Context) error {
 		s.SunsetStrategy.DeleteDelay = &v1.Duration{Duration: defaults.DeleteDelay}
 	}
 
-	if s.Rollback == nil {
-		s.Rollback = &RollbackConfig{}
-	}
-	if s.Rollback.DetectionWindowDuration == nil {
-		s.Rollback.DetectionWindowDuration = &v1.Duration{Duration: defaults.RollbackDetectionWindow}
-	}
-
 	return nil
 }
 

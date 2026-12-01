@@ -123,7 +123,6 @@ type WorkerDeploymentSpec struct {
 
 	// How to handle a return to a previously current version.
 	// +optional
-	// +kubebuilder:default={}
 	Rollback *RollbackConfig `json:"rollback,omitempty"`
 
 	// WorkerOptions configures the worker's connection to Temporal.
@@ -618,9 +617,9 @@ type RollbackConfig struct {
 	// being current for a return to it to be treated as a rollback. A rollback routes all traffic
 	// to that version at once, without following the rollout steps or waiting for the gate.
 	// Set to 0s to disable rollback detection.
-	// Defaults to 1 hour.
+	// Defaults to 1 hour when unset. The default is applied by the controller rather than
+	// stored in the resource.
 	// +optional
-	// +kubebuilder:default="1h"
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="detectionWindowDuration must not be negative"
 	DetectionWindowDuration *metav1.Duration `json:"detectionWindowDuration,omitempty"`
 }

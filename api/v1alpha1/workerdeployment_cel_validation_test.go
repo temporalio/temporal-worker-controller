@@ -123,10 +123,10 @@ var _ = Describe("WorkerDeployment CRD CEL validation", func() {
 		Expect(err.Error()).To(ContainSubstring("pause duration must be at least 30s"))
 	})
 
-	It("defaults rollback.detectionWindowDuration to 1h", func() {
+	It("leaves rollback unset when it is not specified", func() {
 		twd := baseTWD("default-rollback-window")
 		Expect(k8sClient.Create(ctx, twd)).To(Succeed())
-		Expect(twd.Spec.Rollback).To(Equal(&RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: time.Hour}}))
+		Expect(twd.Spec.Rollback).To(BeNil())
 	})
 
 	It("accepts a zero rollback.detectionWindowDuration", func() {

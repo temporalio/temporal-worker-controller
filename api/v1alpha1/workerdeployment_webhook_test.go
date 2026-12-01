@@ -371,12 +371,11 @@ func TestWorkerDeployment_Default(t *testing.T) {
 				assert.Equal(t, 24*time.Hour, obj.Spec.SunsetStrategy.DeleteDelay.Duration)
 			},
 		},
-		"sets default rollback detection window": {
+		"leaves the rollback detection window unset": {
 			obj: testhelpers.MakeWDWithName("default-rollback-window", ""),
 			expected: func(t *testing.T, obj *temporaliov1alpha1.WorkerDeployment) {
-				require.NotNil(t, obj.Spec.Rollback)
-				require.NotNil(t, obj.Spec.Rollback.DetectionWindowDuration)
-				assert.Equal(t, time.Hour, obj.Spec.Rollback.DetectionWindowDuration.Duration)
+				assert.Nil(t, obj.Spec.Rollback)
+				assert.Equal(t, time.Hour, obj.Spec.Rollback.DetectionWindow())
 			},
 		},
 		"keeps an explicit rollback detection window": {

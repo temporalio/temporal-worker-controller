@@ -3955,10 +3955,8 @@ spec:
                 format: int32
                 type: integer
               rollback:
-                default: {}
                 properties:
                   detectionWindowDuration:
-                    default: 1h
                     type: string
                     x-kubernetes-validations:
                     - message: detectionWindowDuration must not be negative
