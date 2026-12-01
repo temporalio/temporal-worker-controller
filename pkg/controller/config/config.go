@@ -49,11 +49,8 @@ type Config struct {
 	// reduce this value.
 	MaxDeploymentVersionsIneligibleForDeletion int32
 	DisableDeprecatedTWD                       bool
-	// WatchDeprecatedTWD explicitly forces the deprecated TemporalWorkerDeployment
-	// watch on even when the cluster does not serve the kind. Set by
-	// WithDisableDeprecatedTWD(false) for legacy deployments where auto-detection
-	// misreports the kind; when neither it nor DisableDeprecatedTWD is set, the
-	// controller auto-detects against the manager's RESTMapper.
+	// WatchDeprecatedTWD forces the deprecated watch on even when the kind is not
+	// served (set by WithDisableDeprecatedTWD(false)); unset, the controller auto-detects.
 	WatchDeprecatedTWD bool
 	// DisableClusterConnections drops ClusterConnection support. Set when the
 	// manager is namespace-scoped: ClusterConnection is cluster-scoped, so a
@@ -150,14 +147,10 @@ func WithMaxDeploymentVersionsIneligibleForDeletion(n int32) Option {
 }
 
 // WithDisableDeprecatedTWD explicitly overrides the default auto-detection of the
-// deprecated TemporalWorkerDeployment watch (which the controller performs against
-// the manager's RESTMapper). disable=true never wires the watch nor runs the legacy
-// migration, for clusters that do not have the CRD installed. disable=false forces the
-// watch on even when the RESTMapper reports the kind absent, for legacy deployments
-// where probing misreports it. When the option is not used, the controller auto-detects
-// and wires the watch only if the cluster serves the kind. The override applies only to
-// the controller built by New; the standalone deprecated-kind reconcilers always
-// auto-detect when they are registered with their SetupWithManager.
+// deprecated TemporalWorkerDeployment watch: disable=true skips the watch and the
+// legacy migration; disable=false forces the watch on even when the kind is not served.
+// Unset, the controller auto-detects. Applies only to the controller built by New; the
+// standalone deprecated-kind reconcilers always auto-detect.
 func WithDisableDeprecatedTWD(disable bool) Option {
 	return func(c *Config) {
 		c.DisableDeprecatedTWD = disable

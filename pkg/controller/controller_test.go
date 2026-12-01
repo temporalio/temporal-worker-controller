@@ -43,8 +43,7 @@ const (
 	workerDeployCRD  = "temporal.io_workerdeployments.yaml"
 )
 
-// startEnvtestSkipping starts an envtest apiserver with all CRDs from the crds chart except
-// the named ones. With no names, every CRD is installed.
+// startEnvtestSkipping starts an envtest apiserver with all chart CRDs except the named ones.
 func startEnvtestSkipping(t *testing.T, skip ...string) *rest.Config {
 	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
@@ -83,9 +82,8 @@ func testScheme(t *testing.T) *runtime.Scheme {
 	return s
 }
 
-// syncBuffer is a mutex-guarded bytes.Buffer. controller-runtime writes logs from
-// concurrent event-source goroutines while tests poll the buffer, so both Write and
-// String must hold the lock.
+// syncBuffer is a mutex-guarded bytes.Buffer: logs are written from concurrent
+// event-source goroutines while tests poll the buffer.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -109,8 +107,7 @@ func newEnvtestManager(t *testing.T, cfg *rest.Config, logBuf *syncBuffer) ctrl.
 		Scheme:                 testScheme(t),
 		Metrics:                metricsserver.Options{BindAddress: "0"},
 		HealthProbeBindAddress: "0",
-		// Each test builds its own manager with the same controller names; the global
-		// name-validation registry would flag duplicates across tests.
+		// Same controller names across tests; the global name-validation registry would flag duplicates.
 		Controller: config.Controller{SkipNameValidation: ptr.To(true)},
 	}
 	if logBuf != nil {
@@ -136,10 +133,8 @@ func setupAllControllers(t *testing.T, mgr ctrl.Manager, c *pkgcontroller.Contro
 	require.NoError(t, (&internalcontroller.DeprecatedTCReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr))
 }
 
-// runManager starts mgr and runs it until the context deadline. A healthy manager reaches
-// "Starting workers" long before the deadline; one stuck waiting for a cache informer that
-// can never sync (a watch wired for a kind the cluster does not serve) only logs it during
-// shutdown, after the "Stopping and waiting" lines.
+// runManager runs mgr until the context deadline; a healthy manager reaches "Starting
+// workers" first, while one stuck on an unservable-kind informer only logs it during shutdown.
 func runManager(t *testing.T, mgr ctrl.Manager, logBuf *syncBuffer, window time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), window)
@@ -149,18 +144,14 @@ func runManager(t *testing.T, mgr ctrl.Manager, logBuf *syncBuffer, window time.
 		"manager must become functional within %s; log tail: %s", window, logTail(logBuf.String()))
 }
 
-// startedBeforeShutdown reports whether "Starting workers" appears before any shutdown
-// activity, i.e. the controller actually ran.
 func startedBeforeShutdown(logs string) bool {
 	workers := strings.Index(logs, "Starting workers")
 	stopping := strings.Index(logs, "Stopping and waiting")
 	return workers != -1 && (stopping == -1 || workers < stopping)
 }
 
-// A fresh cluster without the deprecated CRDs: the controller auto-detects via the
-// manager's RESTMapper during SetupWithManager, resolves DisableDeprecatedTWD, the
-// deprecated reconcilers skip registration, the full stack starts cleanly, and the
-// skips are logged.
+// A fresh cluster without the deprecated CRDs: the controller self-detects in
+// SetupWithManager, the deprecated reconcilers skip, and the stack starts cleanly.
 func TestFreshClusterAutoDetectsAndSkipsDeprecatedWatches(t *testing.T) {
 	cfg := startEnvtestSkipping(t, deprecatedTWDCRD, deprecatedTCCRD)
 	var logBuf syncBuffer
@@ -170,8 +161,7 @@ func TestFreshClusterAutoDetectsAndSkipsDeprecatedWatches(t *testing.T) {
 	require.NoError(t, err)
 
 	setupAllControllers(t, mgr, c)
-	// SetupWithManager auto-detects the deprecated kind against the manager's RESTMapper
-	// and resolves the flag when the cluster does not serve it.
+	// SetupWithManager resolved the flag via auto-detection.
 	assert.True(t, c.Config.DisableDeprecatedTWD, "deprecated TWD watch must resolve to disabled on a cluster that does not serve the kind")
 	runManager(t, mgr, &logBuf, 10*time.Second)
 
@@ -179,9 +169,7 @@ func TestFreshClusterAutoDetectsAndSkipsDeprecatedWatches(t *testing.T) {
 	assert.Contains(t, logs, "skipping deprecated watch")
 	assert.Contains(t, logs, "TemporalWorkerDeployment.temporal.io")
 	assert.Contains(t, logs, "TemporalConnection.temporal.io")
-	// One authoritative skip line per kind: the WorkerDeployment controller's setup probe
-	// logs the TWD skip, the deprecated-twd reconciler probes silently, and only the
-	// deprecated-tc reconciler probes (and logs) the TemporalConnection kind.
+	// One skip line per kind: WD setup logs TWD, deprecated-twd probes silently, deprecated-tc logs TC.
 	assert.Equal(t, 1, strings.Count(logs, "TemporalWorkerDeployment.temporal.io"),
 		"exactly one skip line for the deprecated TWD kind")
 	assert.Equal(t, 1, strings.Count(logs, "TemporalConnection.temporal.io"),
@@ -190,9 +178,8 @@ func TestFreshClusterAutoDetectsAndSkipsDeprecatedWatches(t *testing.T) {
 	assert.NotContains(t, logs, "kind source: *v1alpha1.TemporalConnection")
 }
 
-// Explicit force-on: WithDisableDeprecatedTWD(false) wires the deprecated watch even when
-// the RESTMapper reports the kind absent. The informer then never syncs and the controller
-// never starts — the loud consequence the legacy override opts into.
+// Force-on: WithDisableDeprecatedTWD(false) wires the deprecated watch even when the
+// kind is absent — it never syncs, the loud consequence the override opts into.
 func TestWithDisableDeprecatedTWDFalseForcesWatchOnAbsentKind(t *testing.T) {
 	cfg := startEnvtestSkipping(t, deprecatedTWDCRD, deprecatedTCCRD)
 	var logBuf syncBuffer
@@ -207,17 +194,13 @@ func TestWithDisableDeprecatedTWDFalseForcesWatchOnAbsentKind(t *testing.T) {
 	t.Cleanup(stop)
 	go func() { _ = mgr.Start(runCtx) }()
 
-	// The manager must actually run, and the forced deprecated watch must be wired
-	// (proving the override beat the auto-detection): its "Starting EventSource" line
-	// is logged before the informer blocks on the unservable kind, so it is
-	// deterministic now that log writes are serialized.
+	// The event-source line is logged before the informer blocks on the unservable kind,
+	// so it is deterministic.
 	require.Eventually(t, func() bool {
 		return strings.Contains(logBuf.String(), "kind source: *v1alpha1.TemporalWorkerDeployment")
 	}, 30*time.Second, 200*time.Millisecond,
 		"force-on must actually wire the deprecated event source")
-	// The forced watch cannot sync against a cluster that does not serve the kind, so
-	// while the manager runs the controller never starts its workers — the loud
-	// consequence the legacy force-on override opts into.
+	// The forced watch never syncs, so the controller never starts its workers.
 	require.Never(t, func() bool {
 		return strings.Contains(logBuf.String(), "Starting workers")
 	}, 10*time.Second, 200*time.Millisecond,
@@ -225,8 +208,7 @@ func TestWithDisableDeprecatedTWDFalseForcesWatchOnAbsentKind(t *testing.T) {
 	assert.NotContains(t, logBuf.String(), "skipping deprecated watch")
 }
 
-// Explicit force-off: WithDisableDeprecatedTWD(true) skips the deprecated watch on a
-// fresh cluster without any probing.
+// Force-off: WithDisableDeprecatedTWD(true) skips the deprecated watch without probing.
 func TestWithDisableDeprecatedTWDTrueSkipsWatch(t *testing.T) {
 	cfg := startEnvtestSkipping(t, deprecatedTWDCRD, deprecatedTCCRD)
 	var logBuf syncBuffer
@@ -242,8 +224,8 @@ func TestWithDisableDeprecatedTWDTrueSkipsWatch(t *testing.T) {
 	assert.NotContains(t, logBuf.String(), "skipping deprecated watch")
 }
 
-// A cluster serving the deprecated kinds: auto-detection keeps the watches wired and the
-// deprecated reconcilers act on their resources (migration-guard finalizer added).
+// Served kinds: the watches stay wired and the deprecated reconcilers act on their
+// resources (migration-guard finalizer added).
 func TestDeprecatedWatchesWiredWhenKindsServed(t *testing.T) {
 	cfg := startEnvtestSkipping(t)
 	var logBuf syncBuffer
@@ -255,8 +237,6 @@ func TestDeprecatedWatchesWiredWhenKindsServed(t *testing.T) {
 	assert.True(t, internalcontroller.DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalConnection{}))
 
 	setupAllControllers(t, mgr, c)
-	// Auto-detection ran in SetupWithManager: a served kind must resolve to keeping the
-	// deprecated watch wired.
 	assert.False(t, c.Config.DisableDeprecatedTWD, "served kind must keep the deprecated watch wired")
 
 	runCtx, stop := context.WithCancel(context.Background())
@@ -266,9 +246,8 @@ func TestDeprecatedWatchesWiredWhenKindsServed(t *testing.T) {
 		return mgr.GetCache().WaitForCacheSync(context.Background())
 	}, 10*time.Second, 100*time.Millisecond, "manager cache must sync")
 
-	// The workerdeployment controller itself must keep its deprecated TemporalWorkerDeployment
-	// watch wired on a served cluster. Match the controller name on the same line so the
-	// deprecated-twd reconciler's identical source line does not satisfy this check.
+	// The WD controller must keep its own TWD watch; matching the controller name on
+	// the line keeps the deprecated-twd reconciler's identical source line from counting.
 	require.Eventually(t, func() bool {
 		for _, line := range strings.Split(logBuf.String(), "\n") {
 			if strings.Contains(line, "kind source: *v1alpha1.TemporalWorkerDeployment") &&
@@ -318,8 +297,7 @@ func TestDeprecatedWatchesWiredWhenKindsServed(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond, "deprecated TC reconciler must add the migration-guard finalizer")
 }
 
-// Current kinds must keep failing loudly: a cluster missing the WorkerDeployment CRD is
-// never auto-skipped (no skip log for it) and leaves the controller unable to start.
+// Current kinds must keep failing loudly: a missing WorkerDeployment CRD is never auto-skipped.
 func TestCurrentKindAbsenceFailsLoudly(t *testing.T) {
 	cfg := startEnvtestSkipping(t, workerDeployCRD)
 	var logBuf syncBuffer
@@ -334,17 +312,13 @@ func TestCurrentKindAbsenceFailsLoudly(t *testing.T) {
 	t.Cleanup(stop)
 	go func() { _ = mgr.Start(runCtx) }()
 
-	// The manager must actually run and the current-kind For watch must be wired
-	// (never auto-skipped): its "Starting EventSource" line is logged before the
-	// informer blocks on the unservable kind, so it is deterministic now that log
-	// writes are serialized.
+	// The current-kind watch is wired, never auto-skipped; logged before the informer
+	// blocks, so it is deterministic.
 	require.Eventually(t, func() bool {
 		return strings.Contains(logBuf.String(), "kind source: *v1alpha1.WorkerDeployment")
 	}, 30*time.Second, 200*time.Millisecond,
 		"the current-kind watch must be wired, never auto-skipped")
-	// While the manager runs, a controller whose WorkerDeployment informer can never
-	// sync must never start its workers: the missing current-kind CRD keeps it from
-	// becoming functional — loud, not auto-skipped.
+	// The missing current-kind CRD keeps the controller from ever starting its workers.
 	require.Never(t, func() bool {
 		return strings.Contains(logBuf.String(), "Starting workers")
 	}, 10*time.Second, 200*time.Millisecond,

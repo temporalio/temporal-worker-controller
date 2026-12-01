@@ -946,11 +946,8 @@ func (r *WorkerDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 
-	// Deprecated TemporalWorkerDeployment support is opportunistic: unless explicitly
-	// overridden via WithDisableDeprecatedTWD, auto-detect via the manager's RESTMapper
-	// whether the cluster serves the deprecated kind, and resolve the flag once here so
-	// both the migration watch and the legacy migration are skipped when it is absent.
-	// An explicitly forced-on watch (WithDisableDeprecatedTWD(false)) is never probed.
+	// Auto-detect the deprecated kind unless WithDisableDeprecatedTWD set it explicitly;
+	// resolving the flag here skips both the watch and the migration when it is absent.
 	if !r.Config.DisableDeprecatedTWD && !r.Config.WatchDeprecatedTWD {
 		if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
 			r.Config.DisableDeprecatedTWD = true

@@ -117,8 +117,7 @@ func (r *DeprecatedTCReconciler) Reconcile(ctx context.Context, req ctrl.Request
 }
 
 func (r *DeprecatedTCReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	// The deprecated kind is watched opportunistically for legacy compatibility:
-	// skip registration entirely on clusters that do not serve the CRD.
+	// Skip registration when the cluster does not serve the kind (this probe logs the skip).
 	if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalConnection{}) {
 		return nil
 	}

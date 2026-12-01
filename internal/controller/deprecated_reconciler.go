@@ -152,10 +152,8 @@ func setOrReplaceCondition(conditions *[]metav1.Condition, cond metav1.Condition
 }
 
 func (r *DeprecatedTWDReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	// The deprecated kind is watched opportunistically for legacy compatibility:
-	// skip registration entirely on clusters that do not serve the CRD. Probe silently —
-	// the WorkerDeployment controller's setup already logged the authoritative skip line
-	// for this kind.
+	// Skip registration when the kind is not served; probe silently (the WD
+	// controller's setup already logs the skip line).
 	if !kindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
 		return nil
 	}
