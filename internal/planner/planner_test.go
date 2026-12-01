@@ -4320,7 +4320,9 @@ func TestGetWorkerResourceApplies_WPAMetricSelectorInjection(t *testing.T) {
 				"test-temporal-ns",
 				nil,
 				nil,
+				nil,
 				tc.stripPrefix,
+				[]string{"WatermarkPodAutoscaler"},
 			)
 			require.Len(t, applies, 1)
 			metrics := applies[0].Resource.Object["spec"].(map[string]interface{})["metrics"].([]interface{})
