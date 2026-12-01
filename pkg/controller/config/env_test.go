@@ -33,7 +33,7 @@ func TestGetWRTHPAMatchLabelsStripTemporalPrefix(t *testing.T) {
 	}
 }
 
-func TestConfigFromEnvAllowedKinds(t *testing.T) {
+func TestConfigFromEnvWRTAllowedKinds(t *testing.T) {
 	tests := map[string]struct {
 		value string
 		want  []string
@@ -48,9 +48,9 @@ func TestConfigFromEnvAllowedKinds(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("ALLOWED_KINDS", tc.value)
-			got := config.ConfigFromEnv().AllowedKinds
+			got := config.ConfigFromEnv().WRTAllowedKinds
 			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("ConfigFromEnv().AllowedKinds = %v, want %v", got, tc.want)
+				t.Fatalf("ConfigFromEnv().WRTAllowedKinds = %v, want %v", got, tc.want)
 			}
 		})
 	}

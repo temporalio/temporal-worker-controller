@@ -51,9 +51,9 @@ type Config struct {
 	// controller-managed external metric matchLabels in rendered
 	// WorkerResourceTemplates.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
-	// AllowedKinds is the list of kinds permitted as WorkerResourceTemplate objects;
-	// an empty list rejects every kind.
-	AllowedKinds []string
+	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate
+	// objects; an empty list rejects every kind.
+	WRTAllowedKinds []string
 }
 
 // ConfigFromEnv returns a new Config struct popualated with any options read
@@ -62,7 +62,7 @@ func ConfigFromEnv() Config {
 	return Config{
 		PoolLogger: defaultPoolLogger(),
 		MaxDeploymentVersionsIneligibleForDeletion: GetControllerMaxDeploymentVersionsIneligibleForDeletion(),
-		AllowedKinds: temporaliov1alpha1.AllowedKindsFromEnv(),
+		WRTAllowedKinds: temporaliov1alpha1.AllowedKindsFromEnv(),
 	}
 }
 
@@ -143,9 +143,9 @@ func WithWRTHPAMatchLabelsStripTemporalPrefix(strip bool) Option {
 	}
 }
 
-// WithAllowedKinds sets the kinds permitted as WorkerResourceTemplate objects.
-func WithAllowedKinds(kinds []string) Option {
+// WithWRTAllowedKinds sets the kinds permitted as WorkerResourceTemplate objects.
+func WithWRTAllowedKinds(kinds []string) Option {
 	return func(c *Config) {
-		c.AllowedKinds = kinds
+		c.WRTAllowedKinds = kinds
 	}
 }

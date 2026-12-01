@@ -45,7 +45,7 @@ var (
 	WithDisableRecoverPanic                        = config.WithDisableRecoverPanic
 	WithDisableClusterConnections                  = config.WithDisableClusterConnections
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
-	WithAllowedKinds                               = config.WithAllowedKinds
+	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 )
 
 // New returns a Controller wired with the given manager, or an

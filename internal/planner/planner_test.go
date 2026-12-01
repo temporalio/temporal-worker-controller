@@ -4033,7 +4033,7 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, tc.k8sState, "test-temporal-ns", tc.deleteDeployments, nil, nil, false, testAllowedKinds)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, tc.k8sState, "test-temporal-ns", tc.deleteDeployments, nil, nil, false, testWRTAllowedKinds)
 			assert.Equal(t, tc.expectCount, len(applies), "unexpected number of worker resource applies")
 		})
 	}
@@ -4050,7 +4050,7 @@ func TestGetWorkerResourceApplies_RenderError(t *testing.T) {
 		createTestWRT("my-hpa", "my-worker"),
 	}
 
-	applies := getWorkerResourceApplies(logr.Discard(), wrts, k8sState, "test-temporal-ns", nil, nil, nil, false, testAllowedKinds)
+	applies := getWorkerResourceApplies(logr.Discard(), wrts, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 2)
 
 	var errEntry, okEntry *WorkerResourceApply
@@ -4082,7 +4082,7 @@ func TestGetWorkerResourceApplies_ApplyContents(t *testing.T) {
 		},
 	}
 
-	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testAllowedKinds)
+	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 1)
 
 	apply := applies[0]
@@ -4102,8 +4102,8 @@ func TestGetWorkerResourceApplies_ApplyContents(t *testing.T) {
 	assert.Equal(t, k8s.ComputeWorkerResourceTemplateName("my-worker", "my-hpa", "build-abc"), apply.Resource.GetName())
 }
 
-// testAllowedKinds mirrors the Helm chart's default ALLOWED_KINDS list.
-var testAllowedKinds = []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"}
+// testWRTAllowedKinds mirrors the Helm chart's default ALLOWED_KINDS list.
+var testWRTAllowedKinds = []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"}
 
 // createTestWRT builds a minimal valid WorkerResourceTemplate for use in tests.
 // The embedded object is a stub HPA with scaleTargetRef opted in for auto-injection.
@@ -4178,7 +4178,7 @@ func TestGetWorkerResourceApplies_MatchLabelsInjection(t *testing.T) {
 		Deployments: map[string]*appsv1.Deployment{"build-abc": deployment},
 	}
 
-	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testAllowedKinds)
+	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 1)
 
 	spec, ok := applies[0].Resource.Object["spec"].(map[string]interface{})
@@ -4238,7 +4238,7 @@ func TestGetWorkerResourceApplies_StripsTemporalMetricLabelPrefix(t *testing.T) 
 		nil,
 		nil,
 		true,
-		testAllowedKinds,
+		testWRTAllowedKinds,
 	)
 
 	require.Len(t, applies, 1)
@@ -4936,7 +4936,7 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false, testAllowedKinds)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false, testWRTAllowedKinds)
 			assert.ElementsMatch(t, tc.expectKeys, applyKeys(applies))
 		})
 	}
@@ -5310,7 +5310,7 @@ func TestGetWorkerResourceApplies_VersionStatuses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, versionStatuses, false, testAllowedKinds)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, versionStatuses, false, testWRTAllowedKinds)
 			assert.ElementsMatch(t, tc.expectKeys, applyKeys(applies))
 		})
 	}
@@ -5821,7 +5821,7 @@ func TestGetUpdateDeployments_DeploymentLabelsReconcile(t *testing.T) {
 	}
 }
 
-func TestGetWorkerResourceApplies_AllowedKindsRejection(t *testing.T) {
+func TestGetWorkerResourceApplies_WRTAllowedKindsRejection(t *testing.T) {
 	wrt := createTestWRT("my-hpa", "my-worker")
 	k8sState := &k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
@@ -5835,7 +5835,7 @@ func TestGetWorkerResourceApplies_AllowedKindsRejection(t *testing.T) {
 	assert.Nil(t, applies[0].Resource)
 	assert.Contains(t, applies[0].RenderError.Error(), "not in the allowed list")
 
-	applies = getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testAllowedKinds)
+	applies = getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 1)
 	assert.NoError(t, applies[0].RenderError)
 	assert.NotNil(t, applies[0].Resource)

@@ -143,8 +143,9 @@ type Config struct {
 	// controller-managed external metric matchLabels.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
 
-	// AllowedKinds is the list of kinds permitted as WorkerResourceTemplate objects.
-	AllowedKinds []string
+	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate
+	// objects.
+	WRTAllowedKinds []string
 }
 
 // GeneratePlan creates a plan for updating the worker deployment
@@ -214,7 +215,7 @@ func GeneratePlan(
 		sunsetBuildIDs,
 		versionStatuses,
 		config.WRTHPAMatchLabelsStripTemporalPrefix,
-		config.AllowedKinds,
+		config.WRTAllowedKinds,
 	)
 	plan.DeleteWorkerResources = getDeleteWorkerResources(wrts, plan.DeleteDeployments, k8sState, sunsetBuildIDs, versionStatuses)
 	plan.EnsureWRTOwnerRefs = getWRTOwnerRefPatches(wrts, twdName, twdUID)

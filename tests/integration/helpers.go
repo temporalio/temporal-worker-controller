@@ -276,7 +276,7 @@ func setupTestEnvironment(t *testing.T) (*rest.Config, client.Client, manager.Ma
 	reconciler.Config.DisableRecoverPanic = true
 	reconciler.Config.MaxDeploymentVersionsIneligibleForDeletion = config.GetControllerMaxDeploymentVersionsIneligibleForDeletion()
 	reconciler.Config.WRTHPAMatchLabelsStripTemporalPrefix = config.GetWRTHPAMatchLabelsStripTemporalPrefix()
-	reconciler.Config.AllowedKinds = temporaliov1alpha1.AllowedKindsFromEnv()
+	reconciler.Config.WRTAllowedKinds = temporaliov1alpha1.AllowedKindsFromEnv()
 	err = reconciler.SetupWithManager(mgr)
 	if err != nil {
 		t.Fatalf("failed to set up controller: %v", err)
