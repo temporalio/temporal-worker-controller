@@ -18,26 +18,6 @@ const (
 	WRTHPAMatchLabelsStripTemporalPrefixEnvKey       = "WRT_HPA_MATCH_LABELS_STRIP_TEMPORAL_PREFIX"
 )
 
-// GetDeprecatedControllerIdentity is used for smooth identity reclamation when rolling
-// forward to the new identity format.
-func GetDeprecatedControllerIdentity() string {
-	if identity := os.Getenv(IdentityEnvKey); identity != "" {
-		return identity
-	}
-	return defaults.DeprecatedDefaultControllerIdentity
-}
-
-// GetControllerIdentity returns the identity with controller env var and namespace uid suffix.
-// Presence of both are ensured by main() and in Reconcile() for users of the controller as a library.
-func GetControllerIdentity() string {
-	id := os.Getenv(IdentityEnvKey)
-	suffix := os.Getenv(IdentitySuffixEnvKey)
-	if id != "" && suffix != "" {
-		return id + "/" + suffix
-	}
-	return ""
-}
-
 func GetControllerMaxDeploymentVersionsIneligibleForDeletion() int32 {
 	if maxStr := os.Getenv(MaxDeploymentVersionsIneligibleForDeletionEnvKey); maxStr != "" {
 		i, err := strconv.Atoi(maxStr)

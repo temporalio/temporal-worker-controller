@@ -19,6 +19,15 @@ type Option func(*Config)
 
 // Config holds the options for a controller under construction
 type Config struct {
+	// ControllerIdentity is the identity prefix under which the controller
+	// claims Worker Deployments (env: CONTROLLER_IDENTITY).
+	ControllerIdentity string
+	// ControllerIdentitySuffix disambiguates controllers sharing an identity
+	// prefix, by convention the controller namespace's UID (env:
+	// CONTROLLER_IDENTITY_SUFFIX). The full identity reported to the Temporal
+	// server is "ControllerIdentity/ControllerIdentitySuffix".
+	ControllerIdentitySuffix string
+
 	CreateClient        clientpool.CreateClientFunc
 	CustomClientOptions func(sdkclient.Options) sdkclient.Options
 	DefaultClient       bool
@@ -60,10 +69,22 @@ type Config struct {
 // from environs variables and default values.
 func ConfigFromEnv() Config {
 	return Config{
-		PoolLogger: defaultPoolLogger(),
+		ControllerIdentity:       os.Getenv(IdentityEnvKey),
+		ControllerIdentitySuffix: os.Getenv(IdentitySuffixEnvKey),
+		PoolLogger:               defaultPoolLogger(),
 		MaxDeploymentVersionsIneligibleForDeletion: GetControllerMaxDeploymentVersionsIneligibleForDeletion(),
 		WRTAllowedKinds: temporaliov1alpha1.AllowedKindsFromEnv(),
 	}
+}
+
+// GetControllerIdentity returns the full identity string
+// ("ControllerIdentity/ControllerIdentitySuffix") reported to the Temporal
+// server, or the empty string when either part is unset.
+func (c Config) GetControllerIdentity() string {
+	if c.ControllerIdentity == "" || c.ControllerIdentitySuffix == "" {
+		return ""
+	}
+	return c.ControllerIdentity + "/" + c.ControllerIdentitySuffix
 }
 
 // defaultPoolLogger returns the Temporal SDK logger used for the internally-built client pool
@@ -97,6 +118,18 @@ func WithDefaultClient(customize ...func(sdkclient.Options) sdkclient.Options) O
 		if len(customize) > 0 {
 			c.CustomClientOptions = customize[0]
 		}
+	}
+}
+
+// WithControllerIdentity sets the identity the controller reports to the
+// Temporal server, as the "prefix/suffix" pair. The prefix identifies the
+// deployment; the suffix disambiguates controller instances, by convention the
+// controller namespace's UID. When not supplied, the identity falls back to
+// CONTROLLER_IDENTITY and CONTROLLER_IDENTITY_SUFFIX from the environment.
+func WithControllerIdentity(prefix, suffix string) Option {
+	return func(c *Config) {
+		c.ControllerIdentity = prefix
+		c.ControllerIdentitySuffix = suffix
 	}
 }
 
