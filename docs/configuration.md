@@ -356,6 +356,14 @@ r := controller.New(mgr,
 )
 ```
 
+**Controller identity:** the controller reports an identity to the Temporal server on every mutating call. The controller binary takes the prefix from the `CONTROLLER_IDENTITY` environment variable and derives the suffix from the controller namespace's UID — it never reads `CONTROLLER_IDENTITY_SUFFIX`. Library users calling `New` without `WithControllerIdentity` fall back to `CONTROLLER_IDENTITY` and `CONTROLLER_IDENTITY_SUFFIX` from the environment; both must be set **before** `New` is called, because `New` validates the identity at construction and fails when it is missing. Wrappers that previously set the suffix env var after constructing the controller must now either pass the option or set the variable first:
+
+```go
+r := controller.New(mgr,
+    controller.WithControllerIdentity("my-wrapper", namespaceUID),
+)
+```
+
 A `Connection` using custom auth (no Secret refs):
 
 ```yaml

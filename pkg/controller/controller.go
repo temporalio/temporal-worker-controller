@@ -8,6 +8,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -46,12 +47,15 @@ var (
 	WithDisableClusterConnections                  = config.WithDisableClusterConnections
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
+	WithControllerIdentity                         = config.WithControllerIdentity
 )
 
 // New returns a Controller wired with the given manager, or an
 // error if the options are misconfigured (e.g. both WithCreateClient and WithDefaultClient).
 // The manager supplies the Kubernetes client, scheme, and event recorder; the Temporal
 // client pool is built internally from the manager's client.
+// New validates the controller identity at construction — pass WithControllerIdentity
+// or set CONTROLLER_IDENTITY and CONTROLLER_IDENTITY_SUFFIX before calling it.
 func New(mgr ctrl.Manager, opts ...Option) (*Controller, error) {
 	cfg := config.ConfigFromEnv()
 	for _, opt := range opts {
@@ -59,6 +63,10 @@ func New(mgr ctrl.Manager, opts ...Option) (*Controller, error) {
 	}
 	if cfg.CreateClient != nil && cfg.DefaultClient {
 		return nil, errors.New("controller.WithCreateClient and controller.WithDefaultClient are mutually exclusive")
+	}
+	if cfg.ControllerIdentity == "" || cfg.ControllerIdentitySuffix == "" {
+		return nil, fmt.Errorf("controller identity is not set: pass controller.WithControllerIdentity(prefix, suffix) or set %s and %s",
+			config.IdentityEnvKey, config.IdentitySuffixEnvKey)
 	}
 	pool := clientpool.New(cfg.PoolLogger, mgr.GetClient(), cfg.CustomClientOptions)
 	if cfg.CreateClient != nil {

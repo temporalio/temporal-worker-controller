@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -161,7 +160,28 @@ func main() {
 		setupLog.Info("skipping deprecated TemporalConnection watches")
 	}
 
+	// Resolve the controller identity up front: the prefix comes from the
+	// environment and the suffix from the controller namespace's UID. The
+	// identity is injected explicitly via WithControllerIdentity rather than
+	// written back to the environment for the reconciler to re-read.
+	podNamespace := os.Getenv("POD_NAMESPACE")
+	if podNamespace == "" {
+		setupLog.Error(nil, "POD_NAMESPACE environment variable must be set")
+		os.Exit(1)
+	}
+	identityPrefix := os.Getenv(config.IdentityEnvKey)
+	if identityPrefix == "" {
+		setupLog.Error(nil, "CONTROLLER_IDENTITY environment variable must be set")
+		os.Exit(1)
+	}
+	var identityNamespace corev1.Namespace
+	if err := mgr.GetAPIReader().Get(context.Background(), types.NamespacedName{Name: podNamespace}, &identityNamespace); err != nil {
+		setupLog.Error(err, "unable to fetch namespace UID for controller identity suffix")
+		os.Exit(1)
+	}
+
 	c, err := controller.New(mgr,
+		controller.WithControllerIdentity(identityPrefix, string(identityNamespace.UID)),
 		controller.WithLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 			AddSource:   false,
 			Level:       nil,
@@ -214,27 +234,6 @@ func main() {
 	}
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
-		os.Exit(1)
-	}
-
-	podNamespace := os.Getenv("POD_NAMESPACE")
-	if podNamespace == "" {
-		setupLog.Error(nil, "POD_NAMESPACE environment variable must be set")
-		os.Exit(1)
-	}
-
-	if os.Getenv(config.IdentityEnvKey) == "" {
-		setupLog.Error(nil, "CONTROLLER_IDENTITY environment variable must be set")
-		os.Exit(1)
-	}
-
-	var ns corev1.Namespace
-	if err := mgr.GetAPIReader().Get(context.Background(), types.NamespacedName{Name: podNamespace}, &ns); err != nil {
-		setupLog.Error(err, "unable to fetch namespace UID for controller identity suffix")
-		os.Exit(1)
-	}
-	if err := os.Setenv(config.IdentitySuffixEnvKey, string(ns.UID)); err != nil {
-		setupLog.Error(err, fmt.Sprintf("unable to set %s", config.IdentitySuffixEnvKey))
 		os.Exit(1)
 	}
 

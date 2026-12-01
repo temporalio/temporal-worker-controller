@@ -19,6 +19,7 @@ import (
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
 	"github.com/temporalio/temporal-worker-controller/internal/planner"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
+	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
 	deploymentpb "go.temporal.io/api/deployment/v1"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
@@ -95,6 +96,11 @@ func newTestReconcilerWithInterceptors(objs []client.Object, funcs interceptor.F
 	r.Config.DisableRecoverPanic = true
 	r.Config.MaxDeploymentVersionsIneligibleForDeletion = 75
 	r.Config.WRTAllowedKinds = []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"}
+	// The identity env vars set by TestMain flow into the reconciler's Config,
+	// matching the env-based fallback the controller library applies in New.
+	identityCfg := config.ConfigFromEnv()
+	r.Config.ControllerIdentity = identityCfg.ControllerIdentity
+	r.Config.ControllerIdentitySuffix = identityCfg.ControllerIdentitySuffix
 
 	return r, recorder
 }
