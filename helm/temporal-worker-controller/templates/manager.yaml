@@ -38,7 +38,7 @@ spec:
       {{- if .Values.affinity }}
       affinity:
 {{ toYaml .Values.affinity | nindent 8 }}
-      {{- else }}
+      {{- else if .Values.defaultPodAntiAffinity }}
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -91,10 +91,8 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: spec.serviceAccountName
-        # ALLOWED_KINDS controls which resource kinds are accepted by the
-        # WorkerResourceTemplate validating webhook. Derived from
-        # workerResourceTemplate.allowedResources[*].kinds in values.yaml.
-        # An empty value rejects all kinds — at least one must be configured.
+        # ALLOWED_KINDS lists the WRT kinds allowed, from workerResourceTemplate.allowedResources[*].kinds;
+        # enforced by the webhook and at reconcile time; empty rejects all.
         {{- $allKinds := list -}}
         {{- range .Values.workerResourceTemplate.allowedResources -}}
           {{- range .kinds -}}
@@ -126,6 +124,11 @@ spec:
           - containerPort: {{ .Values.webhook.port }}
             name: webhook-server
             protocol: TCP
+          {{- if and .Values.metrics.enabled .Values.metrics.disableAuth }}
+          - containerPort: {{ .Values.metrics.port }}
+            name: metrics
+            protocol: TCP
+          {{- end }}
         volumeMounts:
           - mountPath: {{ .Values.webhook.certDir }}
             name: cert
@@ -157,7 +160,7 @@ spec:
           periodSeconds: 10
         resources:
           {{- toYaml .Values.resources | nindent 10 }}
-      {{- if not .Values.metrics.disableAuth }}
+      {{- if and .Values.metrics.enabled (not .Values.metrics.disableAuth) }}
       - name: kube-rbac-proxy
         {{- if .Values.kubeRBACProxy.containerSecurityContext }}
         securityContext:
@@ -209,5 +212,9 @@ spec:
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}
