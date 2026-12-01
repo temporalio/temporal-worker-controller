@@ -117,8 +117,10 @@ func (r *DeprecatedTCReconciler) Reconcile(ctx context.Context, req ctrl.Request
 }
 
 func (r *DeprecatedTCReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	// Skip registration when the cluster does not serve the kind (this probe logs the skip).
+	// Skip registration when the cluster does not serve the kind.
 	if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalConnection{}) {
+		mgr.GetLogger().Info("skipping deprecated watch: kind not served by the cluster",
+			"groupKind", "TemporalConnection.temporal.io")
 		return nil
 	}
 	return ctrl.NewControllerManagedBy(mgr).

@@ -152,9 +152,9 @@ func setOrReplaceCondition(conditions *[]metav1.Condition, cond metav1.Condition
 }
 
 func (r *DeprecatedTWDReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	// Skip registration when the kind is not served; probe silently (the WD
-	// controller's setup already logs the skip line).
-	if !kindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
+	// Skip registration when the kind is not served. The WD controller's setup
+	// already logs the skip line for this kind, so this probe stays silent.
+	if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
 		return nil
 	}
 	return ctrl.NewControllerManagedBy(mgr).

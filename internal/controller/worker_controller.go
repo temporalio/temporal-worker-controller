@@ -951,6 +951,8 @@ func (r *WorkerDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if !r.Config.DisableDeprecatedTWD {
 		if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
 			r.Config.DisableDeprecatedTWD = true
+			mgr.GetLogger().Info("skipping deprecated watch: kind not served by the cluster",
+				"groupKind", "TemporalWorkerDeployment.temporal.io")
 		}
 	}
 
