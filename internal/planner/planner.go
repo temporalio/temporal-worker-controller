@@ -62,10 +62,6 @@ type Plan struct {
 	// DeleteWorkerGroupDeployments are target version Deployments of groups no longer in the spec.
 	// Unlike DeleteDeployments, deleting them never deletes the version in Temporal.
 	DeleteWorkerGroupDeployments []*appsv1.Deployment
-	// BlockedReason explains a spec change the controller refuses to apply. The rest of
-	// the plan still runs.
-	BlockedReason string
-
 	// ApplyWorkerResources holds resources to apply via SSA, one per (WRT × Build ID) pair.
 	ApplyWorkerResources []WorkerResourceApply
 	// DeleteWorkerResources lists rendered WRT resource copies to delete explicitly.
@@ -203,8 +199,11 @@ func GeneratePlan(
 	// Add delete/scale operations based on version status
 	plan.DeleteDeployments = getDeleteDeployments(k8sState, status, spec, foundDeploymentInTemporal)
 	plan.ScaleDeployments = getScaleDeployments(l, k8sState, status, spec)
-	plan.CreateDeploymentWorkerGroups, plan.BlockedReason =
-		getCreateDeploymentWorkerGroups(k8sState, status, spec, maxVersionsIneligibleForDeletion)
+	createGroups, err := getCreateDeploymentWorkerGroups(k8sState, status, spec, maxVersionsIneligibleForDeletion)
+	if err != nil {
+		return nil, err
+	}
+	plan.CreateDeploymentWorkerGroups = createGroups
 	plan.DeleteWorkerGroupDeployments = getDeleteWorkerGroupDeployments(k8sState, status, spec)
 	plan.UpdateDeployments = getUpdateDeployments(k8sState, status, spec, connection)
 
@@ -1171,32 +1170,41 @@ func getSunsetScaleDownBuildIDs(
 	return buildIDs
 }
 
-// getCreateDeploymentWorkerGroups returns the groups of the target version that need a Deployment,
-// and why it refused, if it did.
+// InvalidSpecError is a plan error that only a change to the spec can fix.
+type InvalidSpecError struct {
+	Message string
+}
+
+func (e *InvalidSpecError) Error() string { return e.Message }
+
+// getCreateDeploymentWorkerGroups returns the groups of the target version that need a Deployment.
+// It returns an *InvalidSpecError when the spec switches between groups and no groups under a
+// Build ID that already has Deployments.
 func getCreateDeploymentWorkerGroups(
 	k8sState *k8s.DeploymentState,
 	status *temporaliov1alpha1.WorkerDeploymentStatus,
 	spec *temporaliov1alpha1.WorkerDeploymentSpec,
 	maxVersionsIneligibleForDeletion int32,
-) (groups []string, blockedReason string) {
+) ([]string, error) {
 	existing := k8sState.VersionDeployments(status.TargetVersion.BuildID)
 	if len(existing) == 0 {
 		if !shouldCreateDeployment(status, maxVersionsIneligibleForDeletion) {
-			return nil, ""
+			return nil, nil
 		}
-		return spec.WorkerGroupNames(), ""
+		return spec.WorkerGroupNames(), nil
 	}
 	// A Deployment's selector is immutable, and group and non-group selectors would overlap.
 	if k8s.HasWorkerGroupLabel(existing) != spec.HasWorkerGroups() {
-		return nil, fmt.Sprintf(
-			"adding or removing spec.workerGroups requires a new unsafeCustomBuildID: build ID %q already has Deployments", status.TargetVersion.BuildID)
+		return nil, &InvalidSpecError{Message: fmt.Sprintf(
+			"adding or removing spec.workerGroups requires a new unsafeCustomBuildID: build ID %q already has Deployments", status.TargetVersion.BuildID)}
 	}
+	var groups []string
 	for _, group := range spec.WorkerGroupNames() {
 		if _, ok := existing[group]; !ok {
 			groups = append(groups, group)
 		}
 	}
-	return groups, ""
+	return groups, nil
 }
 
 // getDeleteWorkerGroupDeployments returns the target version's Deployments of groups that are

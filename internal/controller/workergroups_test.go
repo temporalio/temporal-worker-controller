@@ -115,16 +115,24 @@ func TestReconcile_GroupsAddedUnderSameCustomBuildID_AreBlocked(t *testing.T) {
 	r, _ := newTestReconciler([]client.Object{twd, tc, existing})
 	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace), newStubTemporalClient(nil))
 
-	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: namespace}})
-	require.NoError(t, err, "the rest of the plan still runs")
+	result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: namespace}})
+	require.NoError(t, err)
+	assert.Zero(t, result, "only a spec change can unblock it, so there is nothing to retry")
 
 	var got temporaliov1alpha1.WorkerDeployment
 	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Name: twd.Name, Namespace: namespace}, &got))
-	cond := meta.FindStatusCondition(got.Status.Conditions, temporaliov1alpha1.ConditionProgressing)
-	require.NotNil(t, cond)
-	assert.Equal(t, metav1.ConditionFalse, cond.Status)
-	assert.Equal(t, temporaliov1alpha1.ReasonInvalidSpec, cond.Reason)
-	assert.Contains(t, cond.Message, "unsafeCustomBuildID")
+	for condType, want := range map[string]metav1.ConditionStatus{
+		temporaliov1alpha1.ConditionReady:       metav1.ConditionFalse,
+		temporaliov1alpha1.ConditionProgressing: metav1.ConditionFalse,
+		temporaliov1alpha1.ConditionStalled:     metav1.ConditionTrue,
+	} {
+		cond := meta.FindStatusCondition(got.Status.Conditions, condType)
+		require.NotNil(t, cond, condType)
+		assert.Equal(t, want, cond.Status, condType)
+		assert.Equal(t, temporaliov1alpha1.ReasonInvalidSpec, cond.Reason, condType)
+		assert.Contains(t, cond.Message, "unsafeCustomBuildID", condType)
+	}
+	assert.Equal(t, kstatus.FailedStatus, computeKstatus(t, &got).Status)
 	assert.False(t, deploymentExists(t, r, namespace, k8s.ComputeWorkerGroupDeploymentName(twd.Name, "activities", "custom")))
 }
 
@@ -137,7 +145,7 @@ func TestSyncConditions_MultiGroupTargetWaitingForGroups(t *testing.T) {
 		{Name: "workflows", Deployment: &corev1.ObjectReference{Name: "d"}, HealthySince: &metav1.Time{Time: time.Now()}},
 	}
 
-	r.syncConditions(twd, nil, "")
+	r.syncConditions(twd, nil)
 
 	cond := meta.FindStatusCondition(twd.Status.Conditions, temporaliov1alpha1.ConditionProgressing)
 	require.NotNil(t, cond)
@@ -197,54 +205,6 @@ func TestExecutePlan_WRTWithMissingGroup_SetsWorkerGroupNotFound(t *testing.T) {
 	require.NotNil(t, cond)
 	assert.Equal(t, temporaliov1alpha1.ReasonWRTAllVersionsApplied, cond.Reason,
 		"a declared group without a Deployment yet is not missing")
-}
-
-func TestReconcile_BlockedGroups_StatusAndEventsSettle(t *testing.T) {
-	const namespace = "default"
-	tc := makeNoCredsConnection("my-conn", namespace, "localhost:7233")
-	twd := makeGroupedWD("my-worker", namespace, "activities")
-	twd.Spec.WorkerOptions.ConnectionRef.Name = tc.Name
-	twd.Spec.WorkerOptions.UnsafeCustomBuildID = "custom"
-	existing := makeVersionedDeployment(twd, "custom", 1, tc.Spec)
-	writes := 0
-	r, recorder := newTestReconcilerWithInterceptors([]client.Object{twd, tc, existing}, countWDStatusWrites(&writes))
-	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace), newStubTemporalClient(nil))
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: namespace}}
-
-	for range 3 {
-		_, err := r.Reconcile(context.Background(), req)
-		require.NoError(t, err)
-		drainEvents(recorder)
-	}
-	writes = 0
-	var events []string
-	for range 3 {
-		_, err := r.Reconcile(context.Background(), req)
-		require.NoError(t, err)
-		events = append(events, drainEvents(recorder)...)
-	}
-
-	assert.Zero(t, writes, "a blocked WorkerDeployment must not rewrite its status every reconcile")
-	assert.Empty(t, events)
-}
-
-func TestSyncConditions_BlockedSpecIsNotReady(t *testing.T) {
-	r, _ := newTestReconciler(nil)
-	for _, status := range []temporaliov1alpha1.VersionStatus{temporaliov1alpha1.VersionStatusCurrent, temporaliov1alpha1.VersionStatusInactive} {
-		t.Run(string(status), func(t *testing.T) {
-			twd := makeGroupedWD("test-worker", "default", "activities")
-			twd.Status.TargetVersion.Status = status
-
-			r.syncConditions(twd, nil, "adding groups requires a new unsafeCustomBuildID")
-
-			for _, condType := range []string{temporaliov1alpha1.ConditionReady, temporaliov1alpha1.ConditionProgressing} {
-				cond := meta.FindStatusCondition(twd.Status.Conditions, condType)
-				require.NotNil(t, cond, condType)
-				assert.Equal(t, metav1.ConditionFalse, cond.Status, condType)
-				assert.Equal(t, temporaliov1alpha1.ReasonInvalidSpec, cond.Reason, condType)
-			}
-		})
-	}
 }
 
 func TestExecutePlan_WorkerGroupNotFound_SetDespiteOtherApplyFailure(t *testing.T) {

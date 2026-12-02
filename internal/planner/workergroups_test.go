@@ -266,9 +266,14 @@ func TestGetCreateDeploymentWorkerGroups(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			groups, blockedReason := getCreateDeploymentWorkerGroups(tt.state, tt.status, tt.spec, tt.maxVersions)
+			groups, err := getCreateDeploymentWorkerGroups(tt.state, tt.status, tt.spec, tt.maxVersions)
 			assert.Equal(t, tt.wantGroups, groups)
-			assert.Equal(t, tt.wantBlocked, blockedReason != "")
+			if tt.wantBlocked {
+				var invalid *InvalidSpecError
+				assert.ErrorAs(t, err, &invalid)
+			} else {
+				assert.NoError(t, err)
+			}
 		})
 	}
 }

@@ -16,6 +16,7 @@ import (
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
+	"github.com/temporalio/temporal-worker-controller/internal/planner"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
 	"go.temporal.io/api/serviceerror"
@@ -367,6 +368,14 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	// Generate a plan to get to desired spec from current status
 	plan, err := r.generatePlan(ctx, l, &workerDeploy, connection.Spec, temporalState)
+	var invalidSpec *planner.InvalidSpecError
+	if errors.As(err, &invalidSpec) {
+		r.recordWarningAndSetBlocked(ctx, &workerDeploy,
+			temporaliov1alpha1.ReasonInvalidSpec,
+			fmt.Sprintf("Invalid WorkerDeployment spec: %v", invalidSpec),
+			invalidSpec.Error())
+		return ctrl.Result{}, nil
+	}
 	if err != nil {
 		r.recordWarningAndSetBlocked(ctx, &workerDeploy,
 			ReasonPlanGenerationFailed,
@@ -399,7 +408,7 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	// target version has become current, this also factors in whether workers are
 	// actively polling Temporal into ConditionProgressing (Ready itself remains
 	// about rollout completion only).
-	r.syncConditions(&workerDeploy, temporalState, plan.BlockedReason)
+	r.syncConditions(&workerDeploy, temporalState)
 
 	// Single status write per reconcile: persists the generated status and
 	// conditions set during this loop (Ready, Progressing). Do not send the update
@@ -743,30 +752,11 @@ func (r *WorkerDeploymentReconciler) setCondition(
 func (r *WorkerDeploymentReconciler) syncConditions(
 	twd *temporaliov1alpha1.WorkerDeployment,
 	temporalState *temporal.TemporalWorkerState,
-	blockedReason string,
 ) {
 	// Deprecated: set ConnectionHealthy=True on all successful reconciles for v1.3.x compat.
 	r.setCondition(twd, temporaliov1alpha1.ConditionConnectionHealthy, //nolint:staticcheck // backward compat
 		metav1.ConditionTrue, temporaliov1alpha1.ReasonConnectionHealthy, //nolint:staticcheck // backward compat
 		"Connection is healthy and auth secret is resolved")
-
-	// A blocked spec owns Ready, Progressing and the kstatus conditions, so the rollout
-	// state below must not flip them back and forth every reconcile. InvalidSpec is in
-	// stalledReasons: only a spec change can clear it.
-	if blockedReason != "" {
-		readyChanged := r.setCondition(twd, temporaliov1alpha1.ConditionReady,
-			metav1.ConditionFalse, temporaliov1alpha1.ReasonInvalidSpec, blockedReason)
-		progressingChanged := r.setCondition(twd, temporaliov1alpha1.ConditionProgressing,
-			metav1.ConditionFalse, temporaliov1alpha1.ReasonInvalidSpec, blockedReason)
-		r.setCondition(twd, temporaliov1alpha1.ConditionStalled,
-			metav1.ConditionTrue, temporaliov1alpha1.ReasonInvalidSpec, blockedReason)
-		r.setCondition(twd, temporaliov1alpha1.ConditionReconciling,
-			metav1.ConditionFalse, temporaliov1alpha1.ReasonInvalidSpec, blockedReason)
-		if readyChanged || progressingChanged {
-			r.Recorder.Event(twd, corev1.EventTypeWarning, temporaliov1alpha1.ReasonInvalidSpec, blockedReason)
-		}
-		return
-	}
 
 	// Reaching this point means the reconcile completed without a blocking error,
 	// so nothing is stalled whatever stage the rollout is at. Set above the switch

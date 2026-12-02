@@ -33,8 +33,6 @@ type plan struct {
 	CreateDeployments            []*appsv1.Deployment
 	ScaleDeployments             map[*corev1.ObjectReference]uint32
 	UpdateDeployments            []*appsv1.Deployment
-	// BlockedReason explains a spec change the controller refuses to apply.
-	BlockedReason string
 	// Register new versions as current or with ramp
 	UpdateVersionConfig *planner.VersionConfig
 
@@ -195,7 +193,6 @@ func (r *WorkerDeploymentReconciler) generatePlan(
 	plan.DeleteWorkerGroupDeployments = planResult.DeleteWorkerGroupDeployments
 	plan.ScaleDeployments = planResult.ScaleDeployments
 	plan.UpdateDeployments = planResult.UpdateDeployments
-	plan.BlockedReason = planResult.BlockedReason
 
 	// Convert version config
 	plan.UpdateVersionConfig = planResult.VersionConfig
