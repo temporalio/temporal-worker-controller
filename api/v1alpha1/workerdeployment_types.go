@@ -49,6 +49,7 @@ type WorkerOptions struct {
 // +kubebuilder:validation:XValidation:rule="!(has(self.deployment) && has(self.template))",message="exactly one of deployment or template must be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.workerGroups) || !(has(self.deployment) || has(self.template))",message="workerGroups cannot be combined with deployment or template"
 // +kubebuilder:validation:XValidation:rule="!has(self.workerGroups) || !(has(self.drainingDeployment) || has(self.deploymentLabels))",message="with workerGroups, set drainingDeployment and deploymentLabels on each worker group"
+// +kubebuilder:validation:XValidation:rule="has(self.workerGroups) == has(oldSelf.workerGroups) || !has(self.workerOptions.unsafeCustomBuildID) || !has(oldSelf.workerOptions.unsafeCustomBuildID) || self.workerOptions.unsafeCustomBuildID != oldSelf.workerOptions.unsafeCustomBuildID",message="adding or removing workerGroups requires a new workerOptions.unsafeCustomBuildID"
 type WorkerDeploymentSpec struct {
 
 	// Number of desired pods. When set, the controller manages replicas for all active

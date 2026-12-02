@@ -413,6 +413,52 @@ var _ = Describe("WorkerDeployment CRD CEL validation", func() {
 		}
 	})
 
+	It("rejects adding or removing groups under the same unsafeCustomBuildID", func() {
+		withCustomID := func(twd *WorkerDeployment, id string) *WorkerDeployment {
+			twd.Spec.WorkerOptions.UnsafeCustomBuildID = id
+			return twd
+		}
+		for _, tc := range []struct {
+			name     string
+			from, to func() *WorkerDeployment
+		}{
+			{
+				name: "add-groups",
+				from: func() *WorkerDeployment { return withCustomID(baseTWD("add-groups"), "v1") },
+				to:   func() *WorkerDeployment { return withCustomID(groupedTWD("add-groups", group("workflows")), "v1") },
+			},
+			{
+				name: "remove-groups",
+				from: func() *WorkerDeployment { return withCustomID(groupedTWD("remove-groups", group("workflows")), "v1") },
+				to:   func() *WorkerDeployment { return withCustomID(baseTWD("remove-groups"), "v1") },
+			},
+		} {
+			current := tc.from()
+			Expect(k8sClient.Create(ctx, current)).To(Succeed(), tc.name)
+			switched := tc.to()
+			switched.ResourceVersion = current.ResourceVersion
+			err := k8sClient.Update(ctx, switched)
+			Expect(err).To(HaveOccurred(), tc.name)
+			Expect(err.Error()).To(ContainSubstring("adding or removing workerGroups requires a new workerOptions.unsafeCustomBuildID"), tc.name)
+		}
+	})
+
+	It("allows adding groups with a new or no unsafeCustomBuildID", func() {
+		for _, newID := range []string{"v2", ""} {
+			name := "switch-groups-" + newID
+			if newID == "" {
+				name = "switch-groups-hash"
+			}
+			current := baseTWD(name)
+			current.Spec.WorkerOptions.UnsafeCustomBuildID = "v1"
+			Expect(k8sClient.Create(ctx, current)).To(Succeed())
+			switched := groupedTWD(name, group("workflows"))
+			switched.Spec.WorkerOptions.UnsafeCustomBuildID = newID
+			switched.ResourceVersion = current.ResourceVersion
+			Expect(k8sClient.Update(ctx, switched)).To(Succeed(), newID)
+		}
+	})
+
 	It("rejects a group named default", func() {
 		err := k8sClient.Create(ctx, groupedTWD("group-default", group(DefaultWorkerGroupName)))
 		Expect(err).To(HaveOccurred())
