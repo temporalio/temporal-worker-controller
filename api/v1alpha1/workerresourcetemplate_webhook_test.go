@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -1022,6 +1023,66 @@ func TestWorkerResourceTemplate_ValidateCreate_GroupNotDeclaredWarns(t *testing.
 			warnings, err := v.ValidateCreate(context.Background(), wrt)
 			require.NoError(t, err)
 			require.Len(t, warnings, len(tc.wantWarns))
+			for i, want := range tc.wantWarns {
+				assert.Contains(t, warnings[i], want)
+			}
+		})
+	}
+}
+
+func TestWorkerResourceTemplate_ValidateCreate_ScalerOnControllerScaledGroupWarns(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, temporaliov1alpha1.AddToScheme(scheme))
+	grouped := &temporaliov1alpha1.WorkerDeployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "grouped", Namespace: "default"},
+		Spec: temporaliov1alpha1.WorkerDeploymentSpec{
+			WorkerGroups: []temporaliov1alpha1.WorkerGroup{
+				{Name: "workflows", Deployment: appsv1.DeploymentSpec{Replicas: ptr.To[int32](2)}},
+				{Name: "parse"},
+			},
+		},
+	}
+	fixed := &temporaliov1alpha1.WorkerDeployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "fixed", Namespace: "default"},
+		Spec:       temporaliov1alpha1.WorkerDeploymentSpec{Deployment: &appsv1.DeploymentSpec{Replicas: ptr.To[int32](3)}},
+	}
+	scaled := &temporaliov1alpha1.WorkerDeployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "scaled", Namespace: "default"},
+		Spec:       temporaliov1alpha1.WorkerDeploymentSpec{Deployment: &appsv1.DeploymentSpec{}},
+	}
+	v := newValidatorNoAPI()
+	v.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(grouped, fixed, scaled).Build()
+
+	hpa := validHPAObject()
+	hpa["spec"].(map[string]interface{})["scaleTargetRef"] = map[string]interface{}{}
+	pdb := map[string]interface{}{
+		"apiVersion": "policy/v1",
+		"kind":       "PodDisruptionBudget",
+		"spec":       map[string]interface{}{"minAvailable": float64(1)},
+	}
+
+	for name, tc := range map[string]struct {
+		wdName          string
+		template        map[string]interface{}
+		groups          []string
+		versionStatuses []temporaliov1alpha1.VersionStatus
+		wantWarns       []string
+	}{
+		"every group, one with replicas": {wdName: "grouped", template: hpa, wantWarns: []string{`worker group "workflows" of WorkerDeployment "grouped" sets replicas`}},
+		"only the autoscaled group":      {wdName: "grouped", template: hpa, groups: []string{"parse"}},
+		"draining versions only":         {wdName: "grouped", template: hpa, versionStatuses: []temporaliov1alpha1.VersionStatus{temporaliov1alpha1.VersionStatusDraining}},
+		"not an autoscaler":              {wdName: "grouped", template: pdb},
+		"no groups, replicas set":        {wdName: "fixed", template: hpa, wantWarns: []string{`WorkerDeployment "fixed" sets replicas`}},
+		"no groups, no replicas":         {wdName: "scaled", template: hpa},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wrt := newWRT("hpa", tc.wdName, tc.template)
+			wrt.Spec.WorkerGroups = tc.groups
+			wrt.Spec.VersionStatuses = tc.versionStatuses
+
+			warnings, err := v.ValidateCreate(context.Background(), wrt)
+			require.NoError(t, err)
+			require.Len(t, warnings, len(tc.wantWarns), warnings)
 			for i, want := range tc.wantWarns {
 				assert.Contains(t, warnings[i], want)
 			}

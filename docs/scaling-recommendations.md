@@ -322,7 +322,7 @@ spec:
             workerDeploymentBuildId: ""
 ```
 
-A non-empty value for `namespace`, `workerDeploymentName`, or `workerDeploymentBuildId` is rejected by the validating webhook. `minReplicaCount` must stay at 1 or higher: a version whose workers are not polling never registers with Temporal, and its rollout will not progress.
+A non-empty value for `namespace`, `workerDeploymentName`, or `workerDeploymentBuildId` is rejected by the validating webhook. Keep `minReplicaCount` at 1 or higher unless the `WorkerResourceTemplate` sets `versionStatuses: [Ramping, Current, Draining]`: a version whose workers are not polling never registers with Temporal, and its rollout will not progress. With that selector, a new version has no ScaledObject until it ramps or becomes current, so it runs one replica and registers first.
 
 To also scale on a cluster metric such as slot utilization, add a trigger whose query uses the tokens above. [examples/wrt-keda-prometheus.yaml](../examples/wrt-keda-prometheus.yaml) pairs the temporal trigger with a Prometheus query. KEDA takes the trigger that asks for more replicas.
 

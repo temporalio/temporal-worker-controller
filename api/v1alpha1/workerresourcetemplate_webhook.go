@@ -219,10 +219,12 @@ func (v *WorkerResourceTemplateValidator) validate(ctx context.Context, oldWRT, 
 	return warnings, nil
 }
 
-// groupWarnings warns about each listed group that the WRT's WorkerDeployment does not declare.
-// It is not an error, since the group may be added to the WorkerDeployment after the WRT.
+// groupWarnings warns about each listed group that the WRT's WorkerDeployment does not declare,
+// and about each group an autoscaler template would scale while the controller also sets its
+// replicas. Neither is an error, since the WorkerDeployment may change after the WRT.
 func (v *WorkerResourceTemplateValidator) groupWarnings(ctx context.Context, wrt *WorkerResourceTemplate) admission.Warnings {
-	if v.Client == nil || len(wrt.Spec.WorkerGroups) == 0 {
+	scaler := hasScaleTargetRef(wrt.Spec.Template.Raw) && selectsControllerScaledStatus(&wrt.Spec)
+	if v.Client == nil || (len(wrt.Spec.WorkerGroups) == 0 && !scaler) {
 		return nil
 	}
 	var wd WorkerDeployment
@@ -236,7 +238,53 @@ func (v *WorkerResourceTemplateValidator) groupWarnings(ctx context.Context, wrt
 			warns = append(warns, fmt.Sprintf("spec.workerGroups[%d] %q is not declared by WorkerDeployment %q", i, group, wd.Name))
 		}
 	}
+	if !scaler {
+		return warns
+	}
+	for _, group := range wd.Spec.WorkerGroupNames() {
+		if depSpec, _ := wd.Spec.WorkerGroupDeploymentSpec(group); depSpec.Replicas == nil || !wrt.Spec.SelectsWorkerGroup(group) {
+			continue
+		}
+		if wd.Spec.HasWorkerGroups() {
+			warns = append(warns, fmt.Sprintf("worker group %q of WorkerDeployment %q sets replicas, so the controller and this autoscaler "+
+				"would both scale it; list only autoscaled groups in spec.workerGroups", group, wd.Name))
+		} else {
+			warns = append(warns, fmt.Sprintf("WorkerDeployment %q sets replicas, so the controller and this autoscaler would both scale it; "+
+				"remove replicas from the WorkerDeployment to let the autoscaler own them", wd.Name))
+		}
+	}
 	return warns
+}
+
+// selectsControllerScaledStatus reports whether the template selects a status whose replicas
+// the controller sets from the spec: the target and current versions.
+func selectsControllerScaledStatus(spec *WorkerResourceTemplateSpec) bool {
+	return spec.SelectsVersionStatus(VersionStatusInactive) ||
+		spec.SelectsVersionStatus(VersionStatusRamping) ||
+		spec.SelectsVersionStatus(VersionStatusCurrent)
+}
+
+// hasScaleTargetRef reports whether a raw template's spec has a scaleTargetRef at any depth.
+func hasScaleTargetRef(raw []byte) bool {
+	var obj struct {
+		Spec map[string]interface{} `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	return containsKey(obj.Spec, "scaleTargetRef")
+}
+
+func containsKey(obj map[string]interface{}, key string) bool {
+	for k, v := range obj {
+		if k == key {
+			return true
+		}
+		if nested, ok := v.(map[string]interface{}); ok && containsKey(nested, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // templateGroupKind returns the group and kind of a raw spec.template. ok is false
