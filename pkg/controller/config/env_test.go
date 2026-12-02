@@ -6,6 +6,7 @@ package config_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
 )
@@ -31,3 +32,39 @@ func TestGetWRTHPAMatchLabelsStripTemporalPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestParseDefaultRollbackDetectionWindow(t *testing.T) {
+	tests := map[string]struct {
+		value   string
+		want    *time.Duration
+		wantErr bool
+	}{
+		"empty":    {value: ""},
+		"duration": {value: "168h", want: durationPtr(168 * time.Hour)},
+		"zero":     {value: "0s", want: durationPtr(0)},
+		"invalid":  {value: "7d", wantErr: true},
+		"negative": {value: "-1h", wantErr: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := config.ParseDefaultRollbackDetectionWindow(tc.value)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ParseDefaultRollbackDetectionWindow(%q) error = %v, wantErr %t", tc.value, err, tc.wantErr)
+			}
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("ParseDefaultRollbackDetectionWindow(%q) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWithDefaultRollbackDetectionWindow(t *testing.T) {
+	var cfg config.Config
+	config.WithDefaultRollbackDetectionWindow(0)(&cfg)
+	if cfg.DefaultRollbackDetectionWindow == nil || *cfg.DefaultRollbackDetectionWindow != 0 {
+		t.Fatalf("DefaultRollbackDetectionWindow = %v, want 0s", cfg.DefaultRollbackDetectionWindow)
+	}
+}
+
+func durationPtr(d time.Duration) *time.Duration { return &d }

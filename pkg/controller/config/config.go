@@ -7,6 +7,7 @@ package config
 import (
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
 	sdkclient "go.temporal.io/sdk/client"
@@ -50,6 +51,10 @@ type Config struct {
 	// controller-managed external metric matchLabels in rendered
 	// WorkerResourceTemplates.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
+	// DefaultRollbackDetectionWindow is the rollback detection window used for
+	// WorkerDeployments that don't set spec.rollback.detectionWindowDuration.
+	// Nil means the built-in default of one hour.
+	DefaultRollbackDetectionWindow *time.Duration
 }
 
 // ConfigFromEnv returns a new Config struct popualated with any options read
@@ -135,5 +140,14 @@ func WithDisableRecoverPanic(disable bool) Option {
 func WithWRTHPAMatchLabelsStripTemporalPrefix(strip bool) Option {
 	return func(c *Config) {
 		c.WRTHPAMatchLabelsStripTemporalPrefix = strip
+	}
+}
+
+// WithDefaultRollbackDetectionWindow sets the rollback detection window used for
+// WorkerDeployments that don't set spec.rollback.detectionWindowDuration. A zero
+// window disables rollback detection for those WorkerDeployments.
+func WithDefaultRollbackDetectionWindow(window time.Duration) Option {
+	return func(c *Config) {
+		c.DefaultRollbackDetectionWindow = &window
 	}
 }

@@ -108,10 +108,6 @@ func (r *WorkerDeploymentReconciler) generatePlan(
 	}
 
 	rolloutStrategy := w.Spec.RolloutStrategy
-	var rollback temporaliov1alpha1.RollbackConfig
-	if w.Spec.Rollback != nil {
-		rollback = *w.Spec.Rollback
-	}
 
 	// Resolve gate input if gate is configured
 	var gateInput []byte
@@ -149,7 +145,7 @@ func (r *WorkerDeploymentReconciler) generatePlan(
 	// Generate the plan using the planner package
 	plannerConfig := &planner.Config{
 		RolloutStrategy:                      rolloutStrategy,
-		Rollback:                             rollback,
+		RollbackDetectionWindow:              w.Spec.Rollback.DetectionWindow(r.Config.DefaultRollbackDetectionWindow),
 		WRTHPAMatchLabelsStripTemporalPrefix: r.Config.WRTHPAMatchLabelsStripTemporalPrefix,
 	}
 

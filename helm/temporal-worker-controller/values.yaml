@@ -150,6 +150,16 @@ webhook:
   certDir: /tmp/k8s-webhook-server/serving-certs
   certSecretName: webhook-server-cert
 
+# Rollback detection defaults for all WorkerDeployments.
+rollback:
+  # defaultDetectionWindowDuration is the rollback detection window, as a Go
+  # duration (e.g. "24h"), for WorkerDeployments that don't set
+  # spec.rollback.detectionWindowDuration. "0s" turns rollback detection off
+  # for them. Empty uses the built-in default of 1h. Keep it within the
+  # WorkerDeployments' sunset.scaledownDelay + sunset.deleteDelay (25h by
+  # default), after which drained versions are deleted.
+  defaultDetectionWindowDuration: ""
+
 # Configuration for WorkerResourceTemplate objects.
 workerResourceTemplate:
   # hpaMatchLabelsStripTemporalPrefix removes the "temporal_" prefix from

@@ -138,8 +138,9 @@ type WorkflowConfig struct {
 type Config struct {
 	// RolloutStrategy to use
 	RolloutStrategy temporaliov1alpha1.RolloutStrategy
-	// Rollback configures rollback detection
-	Rollback temporaliov1alpha1.RollbackConfig
+	// RollbackDetectionWindow is how recently a previously current version must have stopped being
+	// current for a return to it to be treated as a rollback. Zero disables rollback detection.
+	RollbackDetectionWindow time.Duration
 	// WRTHPAMatchLabelsStripTemporalPrefix removes the "temporal_" prefix from
 	// controller-managed external metric matchLabels.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
@@ -1297,7 +1298,7 @@ func isRollbackScenario(
 	}
 
 	// Rollback detection is disabled with a zero window
-	window := config.Rollback.DetectionWindow()
+	window := config.RollbackDetectionWindow
 	if window <= 0 {
 		return false
 	}

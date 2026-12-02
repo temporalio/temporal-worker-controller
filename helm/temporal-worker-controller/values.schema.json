@@ -331,6 +331,16 @@
       },
       "type": "object"
     },
+    "rollback": {
+      "description": "Rollback detection defaults for all WorkerDeployments.",
+      "properties": {
+        "defaultDetectionWindowDuration": {
+          "description": "defaultDetectionWindowDuration is the rollback detection window, as a Go\nduration (e.g. \"24h\"), for WorkerDeployments that don't set\nspec.rollback.detectionWindowDuration. \"0s\" turns rollback detection off\nfor them. Empty uses the built-in default of 1h. Keep it within the\nWorkerDeployments' sunset.scaledownDelay + sunset.deleteDelay (25h by\ndefault), after which drained versions are deleted.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "securityContext": {
       "description": "For common cases that do not require escalating privileges it is recommended to ensure that\nall your Pods/Containers are restrictive.\nMore info: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted\nPlease enable the following if your project does NOT have to work on old Kubernetes versions \u003c 1.19\nor on vendors versions which do NOT support this field by default (i.e. Openshift \u003c 4.11 ).",
       "properties": {
