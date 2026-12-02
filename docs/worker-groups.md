@@ -92,6 +92,8 @@ Make each worker's readiness probe pass only once the worker is polling Temporal
 
 Temporal adds its own check. When the controller sets a new current or ramping version, the server rejects it if the new version is missing a task queue the current version still uses. So a group whose pods have not polled yet blocks the promotion rather than splitting builds. The server skips this check on a WorkerDeployment's first rollout, and for task queues that are new in this version.
 
+The same check applies when you remove a group, and when you roll back to a version that doesn't have a group the current version added. While that group's task queues still have work, the server rejects the change and the controller retries it. To remove a group, first stop sending work to its task queues, and remove the group once they are empty.
+
 Once the target version is registered with Temporal but still waiting on groups, the `Progressing` condition has reason `WaitingForPollers` and names the groups that are not ready yet.
 
 ### Gate workflows
@@ -148,7 +150,7 @@ spec:
 
 Notes:
 
-- **Backlog metrics.** Backlog and slot metrics carry the deployment name and Build ID, not the group. Add `task_queue` to the metric selector so each group scales on its own queue.
+- **Backlog metrics.** Backlog and slot metrics carry the deployment name and Build ID, not the group. Add `task_queue` to the metric selector so each group scales on its own queue. That selector differs per group, so use one `WorkerResourceTemplate` for each group.
 - **KEDA.** Keep `minReplicaCount` at 1 or more for a group. A group at zero replicas never becomes healthy, so the target version can't be promoted. The controller also scales a new version's group back to 1 when it finds it at zero.
 - **Current-version conditions.** A group scaled to zero on purpose shows up as a task queue without pollers in the `Progressing` condition.
 
@@ -173,3 +175,5 @@ With `unsafeCustomBuildID` set and unchanged:
 ## Downgrading the controller
 
 A controller release without worker groups ignores `spec.workerGroups`, so it can't run a `WorkerDeployment` that uses them. Move every such `WorkerDeployment` back to `spec.deployment` before you roll the controller back to that release. If it sets `unsafeCustomBuildID`, change or remove it in the same edit, since the switch can't keep the same Build ID.
+
+That release also tracks only one Deployment per Build ID, so it would leave the other groups of an older version running. Wait until every version that used groups has been deleted, which is when `kubectl get deployments -l temporal.io/worker-group` returns nothing, before you downgrade.
