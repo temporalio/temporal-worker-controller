@@ -9,10 +9,6 @@ import (
 
 // Deprecated kinds are watched opportunistically for legacy compatibility: only they may
 // auto-skip when not served. Current kinds must fail loudly and never use this helper.
-
-// DeprecatedKindServed reports whether the cluster serves the kind. Only NoKindMatchError
-// counts as not served; other errors keep the watch wired so failures stay loud. Each
-// call site logs its own skip line, keeping exactly one per kind per startup.
 func DeprecatedKindServed(mgr ctrl.Manager, obj client.Object) bool {
 	gvk, err := apiutil.GVKForObject(obj, mgr.GetScheme())
 	if err != nil {

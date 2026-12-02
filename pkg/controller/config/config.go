@@ -144,11 +144,8 @@ func WithMaxDeploymentVersionsIneligibleForDeletion(n int32) Option {
 }
 
 // WithDisableDeprecatedTWD skips the deprecated TemporalWorkerDeployment watch and
-// the legacy migration (disable=true). Unset or false, the controller auto-detects and
-// wires the watch only if the cluster serves the kind — the probe reads the same
-// RESTMapper the watch would be built against, so forcing the watch on an absent
-// kind is never useful and not supported. Applies only to the controller built by
-// New; the standalone deprecated-kind reconcilers always auto-detect.
+// legacy migration. When unset or false, the watch is wired only if the cluster
+// serves the kind. Applies only to New; standalone reconcilers always auto-detect.
 func WithDisableDeprecatedTWD(disable bool) Option {
 	return func(c *Config) {
 		c.DisableDeprecatedTWD = disable
