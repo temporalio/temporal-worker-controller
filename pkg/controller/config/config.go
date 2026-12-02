@@ -143,8 +143,9 @@ func WithMaxDeploymentVersionsIneligibleForDeletion(n int32) Option {
 	}
 }
 
-// WithDisableDeprecatedTWD disables watching the deprecated
-// TemporalWorkerDeployment CRD. Set when the CRD is not installed.
+// WithDisableDeprecatedTWD skips the deprecated TemporalWorkerDeployment watch and
+// legacy migration. When unset or false, the watch is wired only if the cluster
+// serves the kind. Applies only to New; standalone reconcilers always auto-detect.
 func WithDisableDeprecatedTWD(disable bool) Option {
 	return func(c *Config) {
 		c.DisableDeprecatedTWD = disable

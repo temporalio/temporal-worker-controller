@@ -9,7 +9,6 @@ import (
 	"flag"
 	"log/slog"
 	"os"
-	"time"
 
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	internalcontroller "github.com/temporalio/temporal-worker-controller/internal/controller"
@@ -20,7 +19,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	"k8s.io/client-go/dynamic"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth" // Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.) to ensure that exec-entrypoint and run can make use of them.
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -141,25 +139,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	detectionClient, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		setupLog.Error(err, "unable to create deprecated CRD detection client")
-		os.Exit(1)
-	}
-	detectionCtx, cancelDetection := context.WithTimeout(context.Background(), 10*time.Second)
-	deprecatedCRDWatches, err := config.DetectDeprecatedCRDWatches(detectionCtx, detectionClient, namespaces)
-	cancelDetection()
-	if err != nil {
-		setupLog.Error(err, "unable to detect deprecated CRD watches")
-		os.Exit(1)
-	}
-	if !deprecatedCRDWatches.TemporalWorkerDeployments {
-		setupLog.Info("skipping deprecated TemporalWorkerDeployment watches")
-	}
-	if !deprecatedCRDWatches.TemporalConnections {
-		setupLog.Info("skipping deprecated TemporalConnection watches")
-	}
-
 	// Resolve the controller identity up front: the prefix comes from the
 	// environment and the suffix from the controller namespace's UID. The
 	// identity is injected explicitly via WithControllerIdentity rather than
@@ -187,7 +166,6 @@ func main() {
 			Level:       nil,
 			ReplaceAttr: nil,
 		})))),
-		controller.WithDisableDeprecatedTWD(!deprecatedCRDWatches.TemporalWorkerDeployments),
 		controller.WithDisableClusterConnections(namespaceScoped),
 		controller.WithWRTHPAMatchLabelsStripTemporalPrefix(wrtHPAMatchLabelsStripTemporalPrefix),
 		controller.WithWRTAllowedKinds(temporaliov1alpha1.AllowedKindsFromEnv()),
@@ -200,21 +178,18 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkerDeployment")
 		os.Exit(1)
 	}
-	if deprecatedCRDWatches.TemporalWorkerDeployments {
-		if err = (&internalcontroller.DeprecatedTWDReconciler{
-			Client: mgr.GetClient(),
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "TemporalWorkerDeployment")
-			os.Exit(1)
-		}
+	// These reconcilers self-skip registration when the cluster does not serve their kinds.
+	if err = (&internalcontroller.DeprecatedTWDReconciler{
+		Client: mgr.GetClient(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "TemporalWorkerDeployment")
+		os.Exit(1)
 	}
-	if deprecatedCRDWatches.TemporalConnections {
-		if err = (&internalcontroller.DeprecatedTCReconciler{
-			Client: mgr.GetClient(),
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "TemporalConnection")
-			os.Exit(1)
-		}
+	if err = (&internalcontroller.DeprecatedTCReconciler{
+		Client: mgr.GetClient(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "TemporalConnection")
+		os.Exit(1)
 	}
 	wrtValidator := temporaliov1alpha1.NewWorkerResourceTemplateValidator(mgr)
 	wrtValidator.HPAMatchLabelsStripTemporalPrefix = wrtHPAMatchLabelsStripTemporalPrefix
