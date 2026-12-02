@@ -6,6 +6,7 @@ package k8s_test
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,7 @@ func ownedDeployment(name, buildID, group string, age time.Duration) *appsv1.Dep
 				Controller: &controller,
 			}},
 		},
+		Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: maps.Clone(labels)}},
 	}
 }
 
@@ -99,6 +101,18 @@ func TestGetDeploymentState_Groups(t *testing.T) {
 
 	assert.Equal(t, temporaliov1alpha1.DefaultWorkerGroupName, k8s.WorkerGroupName(state.Deployments["v1"]))
 	assert.Equal(t, "activities", k8s.WorkerGroupName(state.VersionDeployments("v2")["activities"]))
+}
+
+func TestWorkerGroupName_IgnoresMetadataLabel(t *testing.T) {
+	d := ownedDeployment("w-v1", "v1", "", time.Hour)
+	d.Labels[k8s.WorkerGroupLabel] = "activities"
+
+	state := k8s.NewDeploymentState(d)
+
+	assert.Equal(t, temporaliov1alpha1.DefaultWorkerGroupName, k8s.WorkerGroupName(d),
+		"spec.deploymentLabels or kubectl label can set the label, but not the selector")
+	assert.Equal(t, d, state.Deployments["v1"])
+	assert.False(t, k8s.HasWorkerGroupLabel(state.VersionDeployments("v1")))
 }
 
 func groupsFixture() *temporaliov1alpha1.WorkerDeployment {

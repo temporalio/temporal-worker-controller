@@ -6,6 +6,7 @@ package planner
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ func groupDeployment(buildID, group string, replicas int32) *appsv1.Deployment {
 		d.Name += "-" + group
 		d.Labels[k8s.WorkerGroupLabel] = group
 	}
+	d.Spec.Selector = &metav1.LabelSelector{MatchLabels: maps.Clone(d.Labels)}
 	return d
 }
 

@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ func mapperGroupDeployment(buildID, group string, availableSince *metav1.Time, r
 		d.Name += "-" + group
 		d.Labels[k8s.WorkerGroupLabel] = group
 	}
+	d.Spec.Selector = &metav1.LabelSelector{MatchLabels: maps.Clone(d.Labels)}
 	if availableSince != nil {
 		d.Status.Conditions = []appsv1.DeploymentCondition{{
 			Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue, LastTransitionTime: *availableSince,

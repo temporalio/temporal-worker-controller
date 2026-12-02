@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -844,6 +845,7 @@ func TestReconcile_DescribesBuildsWithOnlyNamedWorkerGroupDeployments(t *testing
 			}},
 		},
 	}
+	orphan.Spec.Selector = &metav1.LabelSelector{MatchLabels: maps.Clone(orphan.Labels)}
 
 	r, _ := newTestReconcilerWithInterceptors([]client.Object{twd, tc, orphan}, interceptor.Funcs{})
 	stub := newStubTemporalClient(nil)

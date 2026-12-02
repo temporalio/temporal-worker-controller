@@ -128,23 +128,31 @@ func (s *DeploymentState) BuildIDs() []string {
 	return buildIDs
 }
 
-// HasWorkerGroupLabel reports whether any of a version's deployments carries the group label,
+// HasWorkerGroupLabel reports whether any of a version's deployments selects on the group label,
 // which marks a multi-group version.
 func HasWorkerGroupLabel(deployments map[string]*appsv1.Deployment) bool {
 	for _, d := range deployments {
-		if _, ok := d.Labels[WorkerGroupLabel]; ok {
+		if _, ok := selectorLabels(d)[WorkerGroupLabel]; ok {
 			return true
 		}
 	}
 	return false
 }
 
-// WorkerGroupName returns the worker group a deployment belongs to.
+// WorkerGroupName returns the worker group a deployment belongs to. It reads the selector because,
+// unlike metadata labels, the selector can't change after the controller creates the Deployment.
 func WorkerGroupName(d *appsv1.Deployment) string {
-	if group := d.GetLabels()[WorkerGroupLabel]; group != "" {
+	if group := selectorLabels(d)[WorkerGroupLabel]; group != "" {
 		return group
 	}
 	return temporaliov1alpha1.DefaultWorkerGroupName
+}
+
+func selectorLabels(d *appsv1.Deployment) map[string]string {
+	if d.Spec.Selector == nil {
+		return nil
+	}
+	return d.Spec.Selector.MatchLabels
 }
 
 // GetDeploymentState queries Kubernetes to get the state of all deployments

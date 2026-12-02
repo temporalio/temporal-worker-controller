@@ -854,6 +854,7 @@ func TestExecutePlan_DrainedMultiGroupVersion_DeletesVersionOnceAndEveryGroup(t 
 	depAActivities := makeVersionedDeployment(twd, buildA, 0, connection)
 	depAActivities.Name += "-activities"
 	depAActivities.Labels[k8s.WorkerGroupLabel] = "activities"
+	depAActivities.Spec.Selector.MatchLabels[k8s.WorkerGroupLabel] = "activities"
 	depB := makeVersionedDeployment(twd, buildB, 1, connection)
 	r, _ := newTestReconciler([]client.Object{twd, depA, depAActivities, depB})
 
