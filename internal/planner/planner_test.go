@@ -4749,6 +4749,27 @@ func TestIsRollbackScenario(t *testing.T) {
 			expectedResult: true,
 		},
 		{
+			name: "rollback detected when another version has no version info",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:         "build-v1",
+						LastCurrentTime: &recentLastCurrentTime,
+					},
+					"build-unknown": nil,
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: true,
+		},
+		{
 			name: "rollback skipped when rollout strategy is Manual",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{

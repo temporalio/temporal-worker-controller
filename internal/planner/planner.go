@@ -1337,7 +1337,7 @@ func stoppedBeingCurrentAt(buildID string, temporalState *temporal.TemporalWorke
 		stopped = target.LastDeactivationTime
 	}
 	for id, v := range temporalState.Versions {
-		if id == buildID || v.LastCurrentTime == nil || !v.LastCurrentTime.After(*target.LastCurrentTime) {
+		if id == buildID || v == nil || v.LastCurrentTime == nil || !v.LastCurrentTime.After(*target.LastCurrentTime) {
 			continue
 		}
 		if stopped == nil || v.LastCurrentTime.Before(*stopped) {
