@@ -161,7 +161,7 @@ With `unsafeCustomBuildID` set and unchanged:
 - Changing a group's pod template rolls that group's Deployment in place.
 - Adding a group creates its Deployment in the existing version.
 - Removing a group deletes its Deployment from that version. The version itself stays.
-- Switching between `spec.deployment` and `spec.workerGroups` is refused: the controller sets `Ready` and `Progressing` to `False` with reason `InvalidSpec` and keeps reconciling everything else. Change `unsafeCustomBuildID` to roll the change out as a new version.
+- Switching between `spec.deployment` and `spec.workerGroups` needs a new `unsafeCustomBuildID`, and the API server rejects the update otherwise. If the new Build ID still has Deployments of the other kind, for example an older version you return to, the controller sets `Ready` and `Progressing` to `False` and `Stalled` to `True` with reason `InvalidSpec`, and changes nothing until the spec changes.
 
 ## Limits
 
@@ -172,4 +172,4 @@ With `unsafeCustomBuildID` set and unchanged:
 
 ## Downgrading the controller
 
-A controller release without worker groups ignores `spec.workerGroups`, so it can't run a `WorkerDeployment` that uses them. Move every such `WorkerDeployment` back to `spec.deployment` before you roll the controller back to that release.
+A controller release without worker groups ignores `spec.workerGroups`, so it can't run a `WorkerDeployment` that uses them. Move every such `WorkerDeployment` back to `spec.deployment` before you roll the controller back to that release. If it sets `unsafeCustomBuildID`, change or remove it in the same edit, since the switch can't keep the same Build ID.

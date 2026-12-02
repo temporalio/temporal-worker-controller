@@ -2,7 +2,6 @@
 
 - Max `WorkerDeployment.Name` length: 63 characters, since Kubernetes label values are limited to 63 characters
 - Max `BuildID` length: 63 characters, since Kubernetes label values are limited to 63 characters
-- Max worker groups per `WorkerDeployment`: 10
 - Max worker group name length: 24 characters. `default` is reserved
 
 ### Note on naming of controller-generated resources:
