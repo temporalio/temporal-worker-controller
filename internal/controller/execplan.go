@@ -613,7 +613,8 @@ func (r *WorkerDeploymentReconciler) executeWRTOperations(
 		wrt := &p.WorkerResourceTemplates[i]
 		statusKeys[wrtKey{wrt.Namespace, wrt.Name}] = struct{}{}
 	}
-	// WRTs with a missing or recovered group get no applies, so nothing else rewrites their Ready condition.
+	// A WRT that names a missing group, or still has WorkerGroupNotFound after the group came back,
+	// may get no applies, so nothing else would rewrite its Ready condition.
 	missingGroups := make(map[wrtKey][]string, len(p.WRTsWithMissingWorkerGroups))
 	for name, groups := range p.WRTsWithMissingWorkerGroups {
 		missingGroups[wrtKey{workerDeploy.Namespace, name}] = groups
@@ -811,24 +812,20 @@ func (r *WorkerDeploymentReconciler) executeWRTOperations(
 			case anyFailed, missingGroup:
 				reconcilingStatus = metav1.ConditionTrue
 			}
-			if apimeta.SetStatusCondition(&wrt.Status.Conditions, metav1.Condition{
+			condChanged = apimeta.SetStatusCondition(&wrt.Status.Conditions, metav1.Condition{
 				Type:               temporaliov1alpha1.ConditionStalled,
 				Status:             stalledStatus,
 				Reason:             condReason,
 				Message:            condMessage,
 				ObservedGeneration: wrt.Generation,
-			}) {
-				condChanged = true
-			}
-			if apimeta.SetStatusCondition(&wrt.Status.Conditions, metav1.Condition{
+			}) || condChanged
+			condChanged = apimeta.SetStatusCondition(&wrt.Status.Conditions, metav1.Condition{
 				Type:               temporaliov1alpha1.ConditionReconciling,
 				Status:             reconcilingStatus,
 				Reason:             condReason,
 				Message:            condMessage,
 				ObservedGeneration: wrt.Generation,
-			}) {
-				condChanged = true
-			}
+			}) || condChanged
 
 			// Record that this generation was processed, whatever the outcome. kstatus
 			// checks this before it looks at any condition, so leaving it behind would

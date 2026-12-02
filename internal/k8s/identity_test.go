@@ -17,8 +17,8 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// These goldens pin single-template identity: a change here renames live
-// Deployments or starts a rollout for existing users.
+// These tests fix the Build IDs, names and labels of WorkerDeployments without worker groups.
+// If one fails, upgrading the controller would rename existing Deployments or roll out a new version.
 
 func identityFixture(image string) *temporaliov1alpha1.WorkerDeployment {
 	return &temporaliov1alpha1.WorkerDeployment{
