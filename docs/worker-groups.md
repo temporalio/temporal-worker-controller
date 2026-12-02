@@ -86,7 +86,7 @@ A full example is in [examples/worker-groups.yaml](../examples/worker-groups.yam
 
 ## Rollouts
 
-A target version with groups counts as healthy only when every group in the spec has a Deployment that is Available with at least one available replica. A group with `replicas: 0` is exempt. The gate workflow waits for that, and so do the promotions the controller makes under `AllAtOnce` and `Progressive`.
+Until it first ramps or becomes current, a target version with groups counts as healthy only when every group in the spec has a Deployment that is Available with at least one available replica. A group with `replicas: 0` is exempt. The gate workflow waits for that, and so do the promotions the controller makes under `AllAtOnce` and `Progressive`. Once the version ramps, every group has polled, so a group an autoscaler scales to zero no longer holds the ramp back.
 
 Make each worker's readiness probe pass only once the worker is polling Temporal. Otherwise a pod can be Ready before its task queues are associated with the version.
 
@@ -151,7 +151,7 @@ spec:
 Notes:
 
 - **Backlog metrics.** Backlog and slot metrics carry the deployment name and Build ID, not the group. Add `task_queue` to the metric selector so each group scales on its own queue. That selector differs per group, so use one `WorkerResourceTemplate` for each group.
-- **KEDA.** Keep `minReplicaCount` at 1 or more for a group. A group at zero replicas never becomes healthy, so the target version can't be promoted. The controller also scales a new version's group back to 1 when it finds it at zero.
+- **Scaling to zero.** An autoscaler that scales a new version's group to zero before the version ramps blocks its promotion, since the group never gets an available replica. To let KEDA scale a group to zero, set `versionStatuses: [Ramping, Current, Draining]` on its `WorkerResourceTemplate`. The version then has no autoscaler until it ramps or becomes current, and the controller runs each group at one replica, scaling it back to one if it finds it at zero. After that, the autoscaler owns the group's replicas. Without `versionStatuses`, keep `minReplicaCount` at 1 or more.
 - **Current-version conditions.** A group scaled to zero on purpose shows up as a task queue without pollers in the `Progressing` condition.
 
 ## Changing groups

@@ -130,8 +130,9 @@ func (m *stateMapper) mapTargetWorkerDeploymentVersionByBuildID(buildID string) 
 	}
 
 	m.setVersionDeployments(&version.BaseWorkerDeploymentVersion, buildID)
-	// The stricter rule gates promotion only; a current target keeps the plain health check.
-	if m.targetSpec != nil && m.targetSpec.HasWorkerGroups() && buildID != m.temporalState.CurrentBuildID {
+	// The stricter rule gates the first promotion only; a ramping or current target keeps the plain health check.
+	if m.targetSpec != nil && m.targetSpec.HasWorkerGroups() &&
+		buildID != m.temporalState.CurrentBuildID && buildID != m.temporalState.RampingBuildID {
 		m.applyTargetGroupHealth(&version.BaseWorkerDeploymentVersion, buildID)
 	}
 

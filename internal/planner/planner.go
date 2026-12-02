@@ -1018,7 +1018,9 @@ func getScaleDeployments(
 			// due to Sunset Policy, and the TWD has nil replicas because a scaler is managing the replicas, then
 			// no one will scale the Target Version back up, so we need to scale it back to 1 replica, which is what
 			// would happen if the Deployment was being created from scratch with nil replicas.
-			if groupSpec.Replicas != nil || (d.Spec.Replicas != nil && *d.Spec.Replicas == 0) {
+			// A ramping target is left to its scaler, which may scale an idle group to zero.
+			if groupSpec.Replicas != nil || (d.Spec.Replicas != nil && *d.Spec.Replicas == 0 &&
+				status.TargetVersion.Status != temporaliov1alpha1.VersionStatusRamping) {
 				replicas := int32(1) // just scale up to 1 if we are in the spec.Replicas == nil && d.Spec.Replicas == 0 case.
 				if groupSpec.Replicas != nil {
 					replicas = *groupSpec.Replicas

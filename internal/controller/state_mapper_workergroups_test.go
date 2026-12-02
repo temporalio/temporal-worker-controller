@@ -183,17 +183,32 @@ func TestMapTargetVersion_GroupHealthMatchesVersionHealth(t *testing.T) {
 	}
 }
 
-func TestMapTargetVersion_CurrentTargetIgnoresGroupReplicaRule(t *testing.T) {
-	available := metav1.NewTime(time.Now().Add(-time.Hour))
-	def := mapperGroupDeployment("v1", "workflows", &available, 1)
-	def.Status.AvailableReplicas = 1
-	idle := mapperGroupDeployment("v1", "activities", &available, 0)
-	temporalState := &temporal.TemporalWorkerState{CurrentBuildID: "v1", Versions: map[string]*temporal.VersionInfo{}}
-	mapper := newStateMapper(k8s.NewDeploymentState(def, idle), temporalState, "ns/worker")
-	mapper.targetSpec = &temporaliov1alpha1.WorkerDeploymentSpec{
-		WorkerGroups: []temporaliov1alpha1.WorkerGroup{{Name: "workflows"}, {Name: "activities"}},
-	}
+func TestMapTargetVersion_PromotedTargetIgnoresGroupReplicaRule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		temporalState *temporal.TemporalWorkerState
+		why           string
+	}{
+		"current": {
+			temporalState: &temporal.TemporalWorkerState{CurrentBuildID: "v1"},
+			why:           "an autoscaler may scale a current group to zero; that must not block clearing a stale ramp",
+		},
+		"ramping": {
+			temporalState: &temporal.TemporalWorkerState{CurrentBuildID: "v0", RampingBuildID: "v1"},
+			why:           "every group polled before the ramp began, so an autoscaler may scale one to zero without stalling the ramp",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			available := metav1.NewTime(time.Now().Add(-time.Hour))
+			def := mapperGroupDeployment("v1", "workflows", &available, 1)
+			def.Status.AvailableReplicas = 1
+			idle := mapperGroupDeployment("v1", "activities", &available, 0)
+			tc.temporalState.Versions = map[string]*temporal.VersionInfo{}
+			mapper := newStateMapper(k8s.NewDeploymentState(def, idle), tc.temporalState, "ns/worker")
+			mapper.targetSpec = &temporaliov1alpha1.WorkerDeploymentSpec{
+				WorkerGroups: []temporaliov1alpha1.WorkerGroup{{Name: "workflows"}, {Name: "activities"}},
+			}
 
-	assert.NotNil(t, mapper.mapTargetWorkerDeploymentVersionByBuildID("v1").HealthySince,
-		"an autoscaler may scale a current group to zero; that must not block clearing a stale ramp")
+			assert.NotNil(t, mapper.mapTargetWorkerDeploymentVersionByBuildID("v1").HealthySince, tc.why)
+		})
+	}
 }

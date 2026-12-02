@@ -328,6 +328,15 @@ func TestGetScaleDeployments_CurrentAndTargetGroups(t *testing.T) {
 			scaleNames(getScaleDeployments(logr.Discard(), state, targetStatus("v2"), groupedSpec(t, "worker:v1", replicas, "workflows", "autoscaled"))))
 	})
 
+	t.Run("ramping target group managed by a scaler is left at zero", func(t *testing.T) {
+		state := k8s.NewDeploymentState(groupDeployment("v2", "workflows", 2), groupDeployment("v2", "autoscaled", 0))
+		status := targetStatus("v2")
+		status.TargetVersion.Status = temporaliov1alpha1.VersionStatusRamping
+
+		assert.Empty(t, scaleNames(getScaleDeployments(logr.Discard(), state, status, groupedSpec(t, "worker:v1", replicas, "workflows", "autoscaled"))),
+			"the scaler owns a ramping version, and may have scaled an idle group to zero")
+	})
+
 	t.Run("draining group at zero is scaled up to its own replicas", func(t *testing.T) {
 		state := k8s.NewDeploymentState(groupDeployment("old", "workflows", 0), groupDeployment("old", "activities", 0))
 		status := targetStatus("new")
