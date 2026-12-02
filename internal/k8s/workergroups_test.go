@@ -101,14 +101,6 @@ func TestGetDeploymentState_Groups(t *testing.T) {
 	assert.Equal(t, "activities", k8s.WorkerGroupName(state.VersionDeployments("v2")["activities"]))
 }
 
-func TestDeploymentState_VersionDeploymentsFallsBackToDefaultMap(t *testing.T) {
-	d := ownedDeployment("w-v1", "v1", "", time.Hour)
-	state := &k8s.DeploymentState{Deployments: map[string]*appsv1.Deployment{"v1": d}}
-
-	assert.Equal(t, map[string]*appsv1.Deployment{temporaliov1alpha1.DefaultWorkerGroupName: d}, state.VersionDeployments("v1"))
-	assert.Equal(t, []string{"v1"}, state.BuildIDs())
-}
-
 func groupsFixture() *temporaliov1alpha1.WorkerDeployment {
 	w := identityFixture("")
 	w.Spec.Deployment = nil

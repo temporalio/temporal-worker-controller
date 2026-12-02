@@ -97,14 +97,7 @@ type DeploymentState struct {
 
 // VersionDeployments returns every group's deployment for a build ID, keyed by group name.
 func (s *DeploymentState) VersionDeployments(buildID string) map[string]*appsv1.Deployment {
-	if s.WorkerGroupDeployments != nil {
-		return s.WorkerGroupDeployments[buildID]
-	}
-	// States built without WorkerGroupDeployments (e.g. in tests) only have default groups.
-	if d, ok := s.Deployments[buildID]; ok {
-		return map[string]*appsv1.Deployment{temporaliov1alpha1.DefaultWorkerGroupName: d}
-	}
-	return nil
+	return s.WorkerGroupDeployments[buildID]
 }
 
 // VersionDeploymentList returns every group's deployment for a build ID: named
@@ -130,17 +123,7 @@ func (s *DeploymentState) VersionDeploymentList(buildID string) []*appsv1.Deploy
 
 // BuildIDs returns the sorted build IDs that have at least one deployment.
 func (s *DeploymentState) BuildIDs() []string {
-	seen := make(map[string]struct{}, len(s.Deployments)+len(s.WorkerGroupDeployments))
-	for buildID := range s.Deployments {
-		seen[buildID] = struct{}{}
-	}
-	for buildID := range s.WorkerGroupDeployments {
-		seen[buildID] = struct{}{}
-	}
-	buildIDs := make([]string, 0, len(seen))
-	for buildID := range seen {
-		buildIDs = append(buildIDs, buildID)
-	}
+	buildIDs := slices.Collect(maps.Keys(s.WorkerGroupDeployments))
 	sort.Strings(buildIDs)
 	return buildIDs
 }
