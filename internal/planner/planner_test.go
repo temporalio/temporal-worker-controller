@@ -4067,7 +4067,7 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, tc.k8sState, "test-temporal-ns", tc.deleteDeployments, nil, nil, false)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, tc.k8sState, "test-temporal-ns", tc.deleteDeployments, nil, nil, false, testWRTAllowedKinds)
 			assert.Equal(t, tc.expectCount, len(applies), "unexpected number of worker resource applies")
 		})
 	}
@@ -4084,7 +4084,7 @@ func TestGetWorkerResourceApplies_RenderError(t *testing.T) {
 		createTestWRT("my-hpa", "my-worker"),
 	}
 
-	applies := getWorkerResourceApplies(logr.Discard(), wrts, k8sState, "test-temporal-ns", nil, nil, nil, false)
+	applies := getWorkerResourceApplies(logr.Discard(), wrts, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 2)
 
 	var errEntry, okEntry *WorkerResourceApply
@@ -4116,7 +4116,7 @@ func TestGetWorkerResourceApplies_ApplyContents(t *testing.T) {
 		},
 	}
 
-	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false)
+	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 1)
 
 	apply := applies[0]
@@ -4135,6 +4135,9 @@ func TestGetWorkerResourceApplies_ApplyContents(t *testing.T) {
 	// Resource name must be deterministic
 	assert.Equal(t, k8s.ComputeWorkerResourceTemplateName("my-worker", "my-hpa", "build-abc"), apply.Resource.GetName())
 }
+
+// testWRTAllowedKinds mirrors the Helm chart's default ALLOWED_KINDS list.
+var testWRTAllowedKinds = []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"}
 
 // createTestWRT builds a minimal valid WorkerResourceTemplate for use in tests.
 // The embedded object is a stub HPA with scaleTargetRef opted in for auto-injection.
@@ -4209,7 +4212,7 @@ func TestGetWorkerResourceApplies_MatchLabelsInjection(t *testing.T) {
 		Deployments: map[string]*appsv1.Deployment{"build-abc": deployment},
 	}
 
-	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false)
+	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 1)
 
 	spec, ok := applies[0].Resource.Object["spec"].(map[string]interface{})
@@ -4269,6 +4272,7 @@ func TestGetWorkerResourceApplies_StripsTemporalMetricLabelPrefix(t *testing.T) 
 		nil,
 		nil,
 		true,
+		testWRTAllowedKinds,
 	)
 
 	require.Len(t, applies, 1)
@@ -4280,6 +4284,89 @@ func TestGetWorkerResourceApplies_StripsTemporalMetricLabelPrefix(t *testing.T) 
 	assert.NotContains(t, matchLabels, "temporal_worker_deployment_name")
 	assert.NotContains(t, matchLabels, "temporal_worker_build_id")
 	assert.NotContains(t, matchLabels, "temporal_namespace")
+}
+
+func TestGetWorkerResourceApplies_WPAMetricSelectorInjection(t *testing.T) {
+	// Watermark Pod Autoscaler (datadoghq.com/v1alpha1) shaped WRT: the label selector
+	// lives at spec.metrics[*].external.metricSelector instead of the HPA's
+	// external.metric.selector.
+	wpaSpec := map[string]interface{}{
+		"apiVersion": "datadoghq.com/v1alpha1",
+		"kind":       "WatermarkPodAutoscaler",
+		"spec": map[string]interface{}{
+			"metrics": []interface{}{
+				map[string]interface{}{
+					"type": "External",
+					"external": map[string]interface{}{
+						"metricName":     "approximate_backlog_count",
+						"metricSelector": map[string]interface{}{"matchLabels": map[string]interface{}{}}, // {} = opt in to auto-injection
+					},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(wpaSpec)
+	require.NoError(t, err)
+	wrt := temporaliov1alpha1.WorkerResourceTemplate{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-wpa", Namespace: "default"},
+		Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
+			WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: "my-worker"},
+			Template:            runtime.RawExtension{Raw: raw},
+		},
+	}
+	k8sState := &k8s.DeploymentState{
+		Deployments: map[string]*appsv1.Deployment{
+			"build-abc": createDeploymentWithUID("my-worker-build-abc", "uid-abc"),
+		},
+	}
+
+	tests := []struct {
+		name        string
+		stripPrefix bool
+		matchLabels map[string]string
+	}{
+		{
+			name:        "temporal_ prefix kept",
+			stripPrefix: false,
+			matchLabels: map[string]string{
+				"temporal_worker_deployment_name": "default_my-worker",
+				"temporal_worker_build_id":        "build-abc",
+				"temporal_namespace":              "test-temporal-ns",
+			},
+		},
+		{
+			name:        "temporal_ prefix stripped",
+			stripPrefix: true,
+			matchLabels: map[string]string{
+				"worker_deployment_name": "default_my-worker",
+				"worker_build_id":        "build-abc",
+				"namespace":              "test-temporal-ns",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			applies := getWorkerResourceApplies(
+				logr.Discard(),
+				[]temporaliov1alpha1.WorkerResourceTemplate{wrt},
+				k8sState,
+				"test-temporal-ns",
+				nil,
+				nil,
+				nil,
+				tc.stripPrefix,
+				[]string{"WatermarkPodAutoscaler"},
+			)
+			require.Len(t, applies, 1)
+			metrics := applies[0].Resource.Object["spec"].(map[string]interface{})["metrics"].([]interface{})
+			matchLabels := metrics[0].(map[string]interface{})["external"].(map[string]interface{})["metricSelector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
+			for k, v := range tc.matchLabels {
+				assert.Equal(t, v, matchLabels[k], "injected matchLabels[%q]", k)
+			}
+			assert.Len(t, matchLabels, len(tc.matchLabels), "no extra keys should be injected")
+		})
+	}
 }
 
 // createTestWRTWithInvalidTemplate builds a WRT whose spec.template contains invalid json
@@ -4966,7 +5053,7 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false, testWRTAllowedKinds)
 			assert.ElementsMatch(t, tc.expectKeys, applyKeys(applies))
 		})
 	}
@@ -5341,7 +5428,7 @@ func TestGetWorkerResourceApplies_VersionStatuses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, versionStatuses, false)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, versionStatuses, false, testWRTAllowedKinds)
 			assert.ElementsMatch(t, tc.expectKeys, applyKeys(applies))
 		})
 	}
@@ -5851,4 +5938,24 @@ func TestGetUpdateDeployments_DeploymentLabelsReconcile(t *testing.T) {
 		require.NotNil(t, d.Spec.Strategy.RollingUpdate, d.Name)
 		assert.Equal(t, maxSurge, *d.Spec.Strategy.RollingUpdate.MaxSurge, d.Name)
 	}
+}
+
+func TestGetWorkerResourceApplies_WRTAllowedKindsRejection(t *testing.T) {
+	wrt := createTestWRT("my-hpa", "my-worker")
+	k8sState := &k8s.DeploymentState{
+		Deployments: map[string]*appsv1.Deployment{
+			"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
+		},
+	}
+
+	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, []string{"PodDisruptionBudget"})
+	require.Len(t, applies, 1)
+	require.Error(t, applies[0].RenderError)
+	assert.Nil(t, applies[0].Resource)
+	assert.Contains(t, applies[0].RenderError.Error(), "not in the allowed list")
+
+	applies = getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
+	require.Len(t, applies, 1)
+	assert.NoError(t, applies[0].RenderError)
+	assert.NotNil(t, applies[0].Resource)
 }

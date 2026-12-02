@@ -41,8 +41,9 @@ type WorkerResourceTemplateValidator struct {
 var _ webhook.CustomValidator = &WorkerResourceTemplateValidator{}
 
 // ControllerOwnedMetricLabelKeys are the metric selector label keys that the controller
-// appends automatically to every metrics[*].external.metric.selector.matchLabels at render
-// time. Users must not set these manually — the controller generates the correct per-version
+// appends automatically to every metrics[*].external.metric.selector.matchLabels (HPA) and
+// metrics[*].external.metricSelector.matchLabels (Watermark Pod Autoscaler) at render time.
+// Users must not set these manually — the controller generates the correct per-version
 // values and merges them into whatever matchLabels the user provides.
 var ControllerOwnedMetricLabelKeys = []string{
 	"temporal_worker_deployment_name",
@@ -67,6 +68,18 @@ var ControllerOwnedMetricLabelKeys = []string{
 //     Configurable via workerResourceTemplate.allowedResources[*].kinds in values.yaml.
 //     Must be set; when empty or unset, all WorkerResourceTemplate kind submissions are rejected.
 func NewWorkerResourceTemplateValidator(mgr ctrl.Manager) *WorkerResourceTemplateValidator {
+	return &WorkerResourceTemplateValidator{
+		Client:                mgr.GetClient(),
+		RESTMapper:            mgr.GetRESTMapper(),
+		ControllerSAName:      os.Getenv("SERVICE_ACCOUNT_NAME"),
+		ControllerSANamespace: os.Getenv("POD_NAMESPACE"),
+		AllowedKinds:          AllowedKindsFromEnv(),
+	}
+}
+
+// AllowedKindsFromEnv parses the comma-separated ALLOWED_KINDS env var,
+// nil when unset or empty.
+func AllowedKindsFromEnv() []string {
 	var allowedKinds []string
 	if env := os.Getenv("ALLOWED_KINDS"); env != "" {
 		for _, p := range strings.Split(env, ",") {
@@ -75,13 +88,18 @@ func NewWorkerResourceTemplateValidator(mgr ctrl.Manager) *WorkerResourceTemplat
 			}
 		}
 	}
-	return &WorkerResourceTemplateValidator{
-		Client:                mgr.GetClient(),
-		RESTMapper:            mgr.GetRESTMapper(),
-		ControllerSAName:      os.Getenv("SERVICE_ACCOUNT_NAME"),
-		ControllerSANamespace: os.Getenv("POD_NAMESPACE"),
-		AllowedKinds:          allowedKinds,
+	return allowedKinds
+}
+
+// ValidateWorkerResourceTemplateSpecForApply replays the webhook's pure spec checks for
+// the apply path; an empty allowedKinds list rejects every kind.
+// HPAMatchLabelsStripTemporalPrefix is not replayed (auto-injection overwrites those keys).
+func ValidateWorkerResourceTemplateSpecForApply(spec WorkerResourceTemplateSpec, allowedKinds []string) error {
+	_, errs := validateWorkerResourceTemplateSpec(spec, allowedKinds, false)
+	if len(errs) == 0 {
+		return nil
 	}
+	return errs.ToAggregate()
 }
 
 // SetupWebhookWithManager registers the validating webhook with the manager.
@@ -365,7 +383,9 @@ func validateWorkerResourceTemplateSpec(spec WorkerResourceTemplateSpec, allowed
 			}
 		}
 
-		// 7. metrics[*].external.metric.selector.matchLabels: the controller appends
+		// 7. metrics[*].external.metric.selector.matchLabels (HPA) and
+		// metrics[*].external.metricSelector.matchLabels (Watermark Pod Autoscaler):
+		// the controller appends
 		// temporal_worker_deployment_name, temporal_worker_build_id, and temporal_namespace to any
 		// metric selector matchLabels that is present. These keys must not be hardcoded —
 		// the controller generates the correct per-version values at render time.
@@ -467,8 +487,10 @@ func checkScaleTargetRefNotSet(obj map[string]interface{}, path *field.Path, all
 	}
 }
 
-// checkMetricSelectorLabelsNotSet validates that metrics[*].external.metric.selector.matchLabels
-// does not contain any of the controller-owned keys. The controller appends
+// checkMetricSelectorLabelsNotSet validates that the metric selector matchLabels of each
+// metrics entry — metrics[*].external.metric.selector.matchLabels (HPA) and
+// metrics[*].external.metricSelector.matchLabels (Watermark Pod Autoscaler) — do not
+// contain any of the controller-owned keys. The controller appends
 // temporal_worker_deployment_name, temporal_worker_build_id, and temporal_namespace to whatever
 // matchLabels the user provides. User labels (e.g. task_type: "Activity") are permitted alongside
 // the controller-owned keys.
@@ -487,35 +509,43 @@ func checkMetricSelectorLabelsNotSet(spec map[string]interface{}, path *field.Pa
 		if !ok {
 			continue
 		}
-		metricSpec, ok := ext["metric"].(map[string]interface{})
-		if !ok {
-			continue
-		}
-		sel, ok := metricSpec["selector"].(map[string]interface{})
-		if !ok {
-			continue
-		}
-		ml, ok := sel["matchLabels"].(map[string]interface{})
-		if !ok || len(ml) == 0 {
-			continue // absent or {} — both valid
-		}
-		ownedKeys := ControllerOwnedMetricLabelKeys
-		if stripTemporalPrefix {
-			ownedKeys = append(ownedKeys,
-				"worker_deployment_name",
-				"worker_build_id",
-				"namespace",
-			)
-		}
-		for _, key := range ownedKeys {
-			if _, exists := ml[key]; exists {
-				*allErrs = append(*allErrs, field.Forbidden(
-					metricsPath.Index(i).Child("external").Child("metric").Child("selector").Child("matchLabels").Key(key),
-					fmt.Sprintf("label %q is managed by the controller; do not set it manually — "+
-						"the controller appends temporal_worker_deployment_name, temporal_worker_build_id, and temporal_namespace "+
-						"to any matchLabels present (including {})", key),
-				))
+		// HPA shape: external.metric.selector.matchLabels.
+		if metricSpec, ok := ext["metric"].(map[string]interface{}); ok {
+			if sel, ok := metricSpec["selector"].(map[string]interface{}); ok {
+				checkOwnedMetricLabelKeys(sel, metricsPath.Index(i).Child("external").Child("metric").Child("selector"), stripTemporalPrefix, allErrs)
 			}
+		}
+		// WPA shape: external.metricSelector.matchLabels.
+		if sel, ok := ext["metricSelector"].(map[string]interface{}); ok {
+			checkOwnedMetricLabelKeys(sel, metricsPath.Index(i).Child("external").Child("metricSelector"), stripTemporalPrefix, allErrs)
+		}
+	}
+}
+
+// checkOwnedMetricLabelKeys rejects sel.matchLabels entries whose key is controller-owned;
+// absent or {} matchLabels are valid opt-ins, and user labels are permitted alongside.
+func checkOwnedMetricLabelKeys(sel map[string]interface{}, path *field.Path, stripTemporalPrefix bool, allErrs *field.ErrorList) {
+	ml, ok := sel["matchLabels"].(map[string]interface{})
+	if !ok || len(ml) == 0 {
+		return // absent or {} — both valid
+	}
+	ownedKeys := make([]string, 0, len(ControllerOwnedMetricLabelKeys)+3)
+	ownedKeys = append(ownedKeys, ControllerOwnedMetricLabelKeys...)
+	if stripTemporalPrefix {
+		ownedKeys = append(ownedKeys,
+			"worker_deployment_name",
+			"worker_build_id",
+			"namespace",
+		)
+	}
+	for _, key := range ownedKeys {
+		if _, exists := ml[key]; exists {
+			*allErrs = append(*allErrs, field.Forbidden(
+				path.Child("matchLabels").Key(key),
+				fmt.Sprintf("label %q is managed by the controller; do not set it manually — "+
+					"the controller appends temporal_worker_deployment_name, temporal_worker_build_id, and temporal_namespace "+
+					"to any matchLabels present (including {})", key),
+			))
 		}
 	}
 }

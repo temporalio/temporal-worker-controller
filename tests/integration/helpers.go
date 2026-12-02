@@ -213,6 +213,9 @@ func setupTestEnvironment(t *testing.T) (*rest.Config, client.Client, manager.Ma
 	// set max versions value for testing
 	t.Setenv(config.MaxDeploymentVersionsIneligibleForDeletionEnvKey, fmt.Sprintf("%d", testMaxVersionsIneligibleForDeletion))
 
+	// FakeResource is allowed so wrt-apply-failure fails at SSA apply, not validation.
+	t.Setenv("ALLOWED_KINDS", "HorizontalPodAutoscaler,PodDisruptionBudget,FakeResource")
+
 	// Setup kubebuilder assets for IDE testing
 	if err := setupKubebuilderAssets(); err != nil {
 		t.Logf("Warning: Could not setup kubebuilder assets automatically: %v", err)
@@ -262,7 +265,9 @@ func setupTestEnvironment(t *testing.T) (*rest.Config, client.Client, manager.Ma
 		ReplaceAttr: nil,
 	}))), k8sClient, nil)
 
-	// Set up controller
+	// Set up controller. The identity env vars set above flow into the
+	// reconciler's Config, matching the env-based interface the controller
+	// binary itself uses via ConfigFromEnv.
 	reconciler := &controller.WorkerDeploymentReconciler{
 		Client:             mgr.GetClient(),
 		Scheme:             mgr.GetScheme(),
@@ -273,6 +278,12 @@ func setupTestEnvironment(t *testing.T) (*rest.Config, client.Client, manager.Ma
 	reconciler.Config.DisableRecoverPanic = true
 	reconciler.Config.MaxDeploymentVersionsIneligibleForDeletion = config.GetControllerMaxDeploymentVersionsIneligibleForDeletion()
 	reconciler.Config.WRTHPAMatchLabelsStripTemporalPrefix = config.GetWRTHPAMatchLabelsStripTemporalPrefix()
+	reconciler.Config.WRTAllowedKinds = temporaliov1alpha1.AllowedKindsFromEnv()
+	// The identity env vars set above flow into the reconciler's Config,
+	// matching the env-based fallback the controller library applies in New.
+	identityCfg := config.ConfigFromEnv()
+	reconciler.Config.ControllerIdentity = identityCfg.ControllerIdentity
+	reconciler.Config.ControllerIdentitySuffix = identityCfg.ControllerIdentitySuffix
 	err = reconciler.SetupWithManager(mgr)
 	if err != nil {
 		t.Fatalf("failed to set up controller: %v", err)

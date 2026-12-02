@@ -20,7 +20,6 @@ import (
 	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
 	"github.com/temporalio/temporal-worker-controller/internal/planner"
-	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
 	"github.com/temporalio/temporal-worker-controller/pkg/controller/version"
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
@@ -318,6 +317,16 @@ func gateInputEncoding(wf startWorkflowConfig) string {
 	return wf.encoding
 }
 
+// getDeprecatedControllerIdentity is used for smooth identity reclamation when
+// rolling forward to the new identity format. It returns the configured identity
+// prefix, falling back to the built-in default when no prefix is configured.
+func (r *WorkerDeploymentReconciler) getDeprecatedControllerIdentity() string {
+	if identity := r.Config.ControllerIdentity; identity != "" {
+		return identity
+	}
+	return defaults.DeprecatedDefaultControllerIdentity
+}
+
 func (r *WorkerDeploymentReconciler) shouldClaimManagerIdentity(vcfg *planner.VersionConfig) bool {
 	existing := vcfg.ManagerIdentity
 	if existing == "" {
@@ -326,7 +335,7 @@ func (r *WorkerDeploymentReconciler) shouldClaimManagerIdentity(vcfg *planner.Ve
 
 	// Handle Worker Deployments that were controller-managed before we
 	// started recording the cluster-UID in the manager identity
-	if existing == config.GetDeprecatedControllerIdentity() {
+	if existing == r.getDeprecatedControllerIdentity() {
 		return true
 	}
 	return false
@@ -339,14 +348,14 @@ func (r *WorkerDeploymentReconciler) claimManagerIdentity(
 	deploymentHandler sdkclient.WorkerDeploymentHandle,
 	vcfg *planner.VersionConfig,
 ) error {
-	identity := config.GetControllerIdentity()
+	identity := r.Config.GetControllerIdentity()
 	if identity == "" {
 		// Passing an empty identity to SetManagerIdentity clears the field on the
 		// Worker Deployment, leaving it ownerless. Refuse rather than cause that.
-		// This should never happen, but this is the extra fallback in case somehow
-		// the check in main() and Reconcile() are not sufficient.
-		return errors.New(fmt.Sprintf("%s and %s are not set; refusing to call SetManagerIdentity to avoid clearing the manager identity field",
-			config.IdentityEnvKey, config.IdentitySuffixEnvKey))
+		// This should never happen: controller.New validates the identity at
+		// construction, and this guard only covers reconcilers constructed
+		// directly without going through New.
+		return errors.New("controller identity is not set; refusing to call SetManagerIdentity to avoid clearing the manager identity field")
 	}
 	resp, err := deploymentHandler.SetManagerIdentity(ctx, sdkclient.WorkerDeploymentSetManagerIdentityOptions{
 		Self:          true,
@@ -382,7 +391,7 @@ func (r *WorkerDeploymentReconciler) updateVersionConfig(ctx context.Context, l 
 		if _, err := deploymentHandler.SetCurrentVersion(ctx, sdkclient.WorkerDeploymentSetCurrentVersionOptions{
 			BuildID:       vcfg.BuildID,
 			ConflictToken: vcfg.ConflictToken,
-			Identity:      config.GetControllerIdentity(),
+			Identity:      r.Config.GetControllerIdentity(),
 		}); err != nil {
 			l.Error(err, "unable to set current deployment version", "buildID", vcfg.BuildID)
 			r.Recorder.Eventf(workerDeploy, corev1.EventTypeWarning, ReasonVersionPromotionFailed,
@@ -405,7 +414,7 @@ func (r *WorkerDeploymentReconciler) updateVersionConfig(ctx context.Context, l 
 			BuildID:       vcfg.BuildID,
 			Percentage:    float32(vcfg.RampPercentage),
 			ConflictToken: vcfg.ConflictToken,
-			Identity:      config.GetControllerIdentity(),
+			Identity:      r.Config.GetControllerIdentity(),
 		}); err != nil {
 			l.Error(err, "unable to set ramping deployment version", "buildID", vcfg.BuildID, "percentage", vcfg.RampPercentage)
 			r.Recorder.Eventf(workerDeploy, corev1.EventTypeWarning, ReasonVersionPromotionFailed,
@@ -429,7 +438,7 @@ func (r *WorkerDeploymentReconciler) updateVersionConfig(ctx context.Context, l 
 		},
 		MetadataUpdate: sdkclient.WorkerDeploymentMetadataUpdate{
 			UpsertEntries: map[string]interface{}{
-				IdentityMetadataKey: config.GetControllerIdentity(),
+				IdentityMetadataKey: r.Config.GetControllerIdentity(),
 				VersionMetadataKey:  version.GetControllerVersion(),
 			},
 		},
@@ -954,7 +963,7 @@ func (r *WorkerDeploymentReconciler) deleteDeprecatedVersions(
 	temporalClient sdkclient.Client,
 	p *plan,
 ) {
-	identity := config.GetControllerIdentity()
+	identity := r.Config.GetControllerIdentity()
 	// A version's group Deployments are pruned together, after one DeleteVersion call.
 	var buildIDs []string
 	deploymentsByBuildID := make(map[string][]*appsv1.Deployment)

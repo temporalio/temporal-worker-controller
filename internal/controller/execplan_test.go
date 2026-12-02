@@ -16,7 +16,9 @@ import (
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
+	"github.com/temporalio/temporal-worker-controller/internal/planner"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
+	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
 	sdkclient "go.temporal.io/sdk/client"
@@ -130,7 +132,7 @@ func makeExecplanWRT(name string, twd *temporaliov1alpha1.WorkerDeployment) *tem
 // returning the rendered object and its hash.
 func renderWRT(t *testing.T, wrt *temporaliov1alpha1.WorkerResourceTemplate, dep *appsv1.Deployment, buildID, temporalNamespace string) (*unstructured.Unstructured, string) {
 	t.Helper()
-	rendered, err := k8s.RenderWorkerResourceTemplate(wrt, dep, buildID, temporalNamespace, false)
+	rendered, err := k8s.RenderWorkerResourceTemplate(wrt, dep, buildID, temporalNamespace, false, []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"})
 	require.NoError(t, err)
 	hash := k8s.ComputeRenderedObjectHash(rendered)
 	require.NotEmpty(t, hash)
@@ -721,6 +723,55 @@ func TestExecutePlan_VersionDeletionFails_KeepsDeploymentAndRetriesAfterBackoff(
 	require.Equal(t, []string{buildA, buildA}, handle.deletedVersions)
 	require.Len(t, p3.DeleteDeployments, 1)
 	require.False(t, deploymentExists(t, r, namespace, depA.Name))
+}
+
+func TestShouldClaimManagerIdentity(t *testing.T) {
+	// Pin the env var to empty so the reclamation comparison provably comes
+	// from the injected Config, not the environment.
+	t.Setenv(config.IdentityEnvKey, "")
+
+	testCases := map[string]struct {
+		config    config.Config
+		existing  string
+		wantClaim bool
+	}{
+		"unclaimed deployment is claimed": {
+			config:    config.Config{ControllerIdentity: "my-prefix", ControllerIdentitySuffix: "uid"},
+			wantClaim: true,
+		},
+		"claimed under old prefix-only identity is reclaimed": {
+			config:    config.Config{ControllerIdentity: "my-prefix", ControllerIdentitySuffix: "uid"},
+			existing:  "my-prefix",
+			wantClaim: true,
+		},
+		"claimed under deprecated default is not reclaimed when a prefix is configured": {
+			// The deprecated default only matches controllers whose own
+			// prefix IS the default; a controller running its own prefix
+			// leaves such claims alone, matching the previous env-based
+			// behavior with CONTROLLER_IDENTITY set.
+			config:    config.Config{ControllerIdentity: "my-prefix", ControllerIdentitySuffix: "uid"},
+			existing:  defaults.DeprecatedDefaultControllerIdentity,
+			wantClaim: false,
+		},
+		"claimed by another controller is not reclaimed": {
+			config:    config.Config{ControllerIdentity: "my-prefix", ControllerIdentitySuffix: "uid"},
+			existing:  "other-prefix/other-uid",
+			wantClaim: false,
+		},
+		"unset config falls back to deprecated default": {
+			config:    config.Config{},
+			existing:  defaults.DeprecatedDefaultControllerIdentity,
+			wantClaim: true,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			r := &WorkerDeploymentReconciler{Config: tc.config}
+			vcfg := &planner.VersionConfig{ManagerIdentity: tc.existing}
+			require.Equal(t, tc.wantClaim, r.shouldClaimManagerIdentity(vcfg))
+		})
+	}
 }
 
 // newFakeVersionDeleteBackoff builds a version delete backoff on a fake clock.

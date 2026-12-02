@@ -747,6 +747,76 @@ func TestWorkerResourceTemplate_ValidateUpdate_WrongObjectType(t *testing.T) {
 	assert.Contains(t, err.Error(), "expected a WorkerResourceTemplate for new object")
 }
 
+// TestWorkerResourceTemplate_ValidateCreate_WPAMetricSelector mirrors the HPA metric
+// selector validation for the Watermark Pod Autoscaler shape, whose label selector lives
+// at metrics[*].external.metricSelector.matchLabels. It uses its own validator because
+// newValidatorNoAPI only allows HPA and PDB kinds.
+func TestWorkerResourceTemplate_ValidateCreate_WPAMetricSelector(t *testing.T) {
+	validator := &temporaliov1alpha1.WorkerResourceTemplateValidator{
+		Client: fake.NewClientBuilder().Build(),
+		RESTMapper: newFakeRESTMapper(
+			schema.GroupVersionKind{Group: "datadoghq.com", Version: "v1alpha1", Kind: "WatermarkPodAutoscaler"},
+		),
+		AllowedKinds: []string{"WatermarkPodAutoscaler"},
+	}
+
+	wpaObject := func(matchLabels map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{
+			"apiVersion": "datadoghq.com/v1alpha1",
+			"kind":       "WatermarkPodAutoscaler",
+			"spec": map[string]interface{}{
+				"minReplicas": float64(2),
+				"maxReplicas": float64(10),
+				"metrics": []interface{}{
+					map[string]interface{}{
+						"type": "External",
+						"external": map[string]interface{}{
+							"metricName": "temporal_backlog_count_by_version",
+							"metricSelector": map[string]interface{}{
+								"matchLabels": matchLabels,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		obj      map[string]interface{}
+		errorMsg string
+	}{
+		{
+			name: "WPA metricSelector matchLabels with user label is valid",
+			obj:  wpaObject(map[string]interface{}{"task_type": "Activity"}),
+		},
+		{
+			name: "WPA metricSelector matchLabels with temporal_worker_deployment_name rejected",
+			obj: wpaObject(map[string]interface{}{
+				"temporal_worker_deployment_name": "default_my-worker",
+			}),
+			errorMsg: `"temporal_worker_deployment_name" is managed by the controller`,
+		},
+		{
+			name: "empty WPA metricSelector matchLabels is valid (controller appends)",
+			obj:  wpaObject(map[string]interface{}{}),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := validator.ValidateCreate(context.Background(), newWRT("wpa-metric-sel", "my-worker", tc.obj))
+			if tc.errorMsg != "" {
+				require.Error(t, err, "expected an error containing %q", tc.errorMsg)
+				assert.Contains(t, err.Error(), tc.errorMsg)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestWorkerResourceTemplate_AllowedKinds(t *testing.T) {
 	ctx := context.Background()
 
@@ -955,6 +1025,46 @@ func TestWorkerResourceTemplate_ValidateCreate_GroupNotDeclaredWarns(t *testing.
 			for i, want := range tc.wantWarns {
 				assert.Contains(t, warnings[i], want)
 			}
+		})
+	}
+}
+
+func TestValidateWorkerResourceTemplateSpecForApply(t *testing.T) {
+	testCases := map[string]struct {
+		allowedKinds []string
+		embeddedObj  map[string]interface{}
+		wantErr      string
+	}{
+		"in-list kind passes": {
+			allowedKinds: []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"},
+			embeddedObj:  validHPAObject(),
+		},
+		"out-of-list kind is rejected": {
+			allowedKinds: []string{"PodDisruptionBudget"},
+			embeddedObj: map[string]interface{}{
+				"apiVersion": "apps/v1",
+				"kind":       "Deployment",
+				"spec":       map[string]interface{}{},
+			},
+			wantErr: "not in the allowed list",
+		},
+		"empty allow list rejects everything": {
+			allowedKinds: nil,
+			embeddedObj:  validHPAObject(),
+			wantErr:      "not in the allowed list",
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			err := temporaliov1alpha1.ValidateWorkerResourceTemplateSpecForApply(
+				newWRT("my-wrt", "my-worker", tc.embeddedObj).Spec, tc.allowedKinds)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
 }

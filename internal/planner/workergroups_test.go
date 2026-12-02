@@ -411,14 +411,14 @@ func TestGetWorkerResourceApplies_Groups(t *testing.T) {
 
 	t.Run("WRT with one group renders once per build that has the group", func(t *testing.T) {
 		wrts := []temporaliov1alpha1.WorkerResourceTemplate{groupWRT("hpa", createTestWRT, "activities")}
-		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", nil, nil, nil, false)
+		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", nil, nil, nil, false, testWRTAllowedKinds)
 
 		assert.Equal(t, map[string]string{"v1/activities": "wd-v1-activities", "v2/activities": "wd-v2-activities"}, targets(applies))
 	})
 
 	t.Run("WRT without groups renders a copy for every Deployment of every version", func(t *testing.T) {
 		wrts := []temporaliov1alpha1.WorkerResourceTemplate{groupWRT("hpa", createTestWRT)}
-		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", nil, nil, nil, false)
+		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", nil, nil, nil, false, testWRTAllowedKinds)
 
 		assert.Equal(t, map[string]string{
 			"v1/workflows": "wd-v1-workflows", "v1/activities": "wd-v1-activities",
@@ -434,7 +434,7 @@ func TestGetWorkerResourceApplies_Groups(t *testing.T) {
 
 	t.Run("WRT with two groups renders for both", func(t *testing.T) {
 		wrts := []temporaliov1alpha1.WorkerResourceTemplate{groupWRT("hpa", createTestWRT, "workflows", "activities")}
-		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", nil, nil, nil, false)
+		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", nil, nil, nil, false, testWRTAllowedKinds)
 
 		assert.Len(t, targets(applies), 4)
 	})
@@ -442,7 +442,7 @@ func TestGetWorkerResourceApplies_Groups(t *testing.T) {
 	t.Run("each copy is compared with its own group's status entry", func(t *testing.T) {
 		wrt := groupWRT("hpa", createTestWRT, "workflows", "activities")
 		wrt.Status.Versions = []temporaliov1alpha1.WorkerResourceTemplateVersionStatus{{BuildID: "v1", WorkerGroup: "activities", LastAppliedHash: "applied"}}
-		applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, state, "ns", nil, nil, nil, false)
+		applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, state, "ns", nil, nil, nil, false, testWRTAllowedKinds)
 
 		hashes := map[string]string{}
 		for _, a := range applies {
@@ -457,7 +457,7 @@ func TestGetWorkerResourceApplies_Groups(t *testing.T) {
 		activities.Spec.Selector = &metav1.LabelSelector{MatchLabels: k8s.ComputeWorkerGroupSelectorLabels("wd", "v1", "activities")}
 		wrts := []temporaliov1alpha1.WorkerResourceTemplate{groupWRT("pdb", createTestPDBWRT, "activities")}
 
-		applies := getWorkerResourceApplies(logr.Discard(), wrts, k8s.NewDeploymentState(activities), "ns", nil, nil, nil, false)
+		applies := getWorkerResourceApplies(logr.Discard(), wrts, k8s.NewDeploymentState(activities), "ns", nil, nil, nil, false, testWRTAllowedKinds)
 		require.Len(t, applies, 1)
 
 		spec := applies[0].Resource.Object["spec"].(map[string]interface{})
@@ -468,7 +468,7 @@ func TestGetWorkerResourceApplies_Groups(t *testing.T) {
 	t.Run("group Deployment being removed is not re-rendered", func(t *testing.T) {
 		removing := state.WorkerGroupDeployments["v1"]["activities"]
 		wrts := []temporaliov1alpha1.WorkerResourceTemplate{groupWRT("hpa", createTestWRT, "activities")}
-		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", []*appsv1.Deployment{removing}, nil, nil, false)
+		applies := getWorkerResourceApplies(logr.Discard(), wrts, state, "ns", []*appsv1.Deployment{removing}, nil, nil, false, testWRTAllowedKinds)
 
 		require.Len(t, applies, 1)
 		assert.Equal(t, "v2", applies[0].BuildID)
