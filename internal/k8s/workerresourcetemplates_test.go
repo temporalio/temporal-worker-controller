@@ -12,6 +12,7 @@ import (
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -331,6 +332,121 @@ func TestAutoInjectFields_MetricSelector(t *testing.T) {
 	})
 }
 
+// wpaMatchLabels extracts spec.metrics[i].external.metricSelector.matchLabels from the
+// given rendered spec for WPA-path assertions.
+func wpaMatchLabels(t *testing.T, spec map[string]interface{}, i int) map[string]interface{} {
+	t.Helper()
+	entry := spec["metrics"].([]interface{})[i].(map[string]interface{})
+	ext := entry["external"].(map[string]interface{})
+	sel := ext["metricSelector"].(map[string]interface{})
+	ml, ok := sel["matchLabels"].(map[string]interface{})
+	require.True(t, ok, "metricSelector.matchLabels must be a map")
+	return ml
+}
+
+func TestAutoInjectFields_WPAMetricSelector(t *testing.T) {
+	metricLabels := map[string]string{
+		"temporal_worker_deployment_name": "default_my-worker",
+		"temporal_worker_build_id":        "abc123",
+		"temporal_namespace":              "my-ns",
+	}
+	podLabels := map[string]string{BuildIDLabel: "abc123", WorkerDeploymentNameLabel: "my-worker"}
+
+	// wpaEntry builds a Watermark Pod Autoscaler (datadoghq.com/v1alpha1) shaped metrics
+	// entry: external.metricSelector.matchLabels.
+	wpaEntry := func(matchLabels interface{}) map[string]interface{} {
+		return map[string]interface{}{
+			"type": "External",
+			"external": map[string]interface{}{
+				"metricName":     "temporal_approximate_backlog_count",
+				"metricSelector": map[string]interface{}{"matchLabels": matchLabels},
+			},
+		}
+	}
+	// hpaEntry builds an autoscaling/v2 shaped metrics entry.
+	hpaEntry := func(matchLabels interface{}) map[string]interface{} {
+		return map[string]interface{}{
+			"type": "External",
+			"external": map[string]interface{}{
+				"metric": map[string]interface{}{
+					"name":     "temporal_approximate_backlog_count",
+					"selector": map[string]interface{}{"matchLabels": matchLabels},
+				},
+			},
+		}
+	}
+
+	assertInjected := func(t *testing.T, ml map[string]interface{}) {
+		t.Helper()
+		assert.Equal(t, "default_my-worker", ml["temporal_worker_deployment_name"])
+		assert.Equal(t, "abc123", ml["temporal_worker_build_id"])
+		assert.Equal(t, "my-ns", ml["temporal_namespace"])
+	}
+
+	t.Run("injects temporal labels when metricSelector.matchLabels is empty ({})", func(t *testing.T) {
+		spec := map[string]interface{}{"metrics": []interface{}{wpaEntry(map[string]interface{}{})}}
+		autoInjectFields(spec, "my-worker-abc123", "my-worker", "abc123", "my-temporal-ns", podLabels, metricLabels)
+		assertInjected(t, wpaMatchLabels(t, spec, 0))
+	})
+
+	t.Run("merges temporal labels alongside user labels", func(t *testing.T) {
+		spec := map[string]interface{}{"metrics": []interface{}{wpaEntry(map[string]interface{}{"task_type": "Activity"})}}
+		autoInjectFields(spec, "my-worker-abc123", "my-worker", "abc123", "my-temporal-ns", podLabels, metricLabels)
+		ml := wpaMatchLabels(t, spec, 0)
+		assert.Equal(t, "Activity", ml["task_type"], "user label must be preserved")
+		assertInjected(t, ml)
+	})
+
+	t.Run("does not inject when metricSelector present but matchLabels key absent", func(t *testing.T) {
+		spec := map[string]interface{}{
+			"metrics": []interface{}{
+				map[string]interface{}{
+					"type": "External",
+					"external": map[string]interface{}{
+						"metricName":     "temporal_approximate_backlog_count",
+						"metricSelector": map[string]interface{}{},
+					},
+				},
+			},
+		}
+		autoInjectFields(spec, "my-worker-abc123", "my-worker", "abc123", "my-temporal-ns", podLabels, metricLabels)
+		sel := spec["metrics"].([]interface{})[0].(map[string]interface{})["external"].(map[string]interface{})["metricSelector"].(map[string]interface{})
+		_, hasMatchLabels := sel["matchLabels"]
+		assert.False(t, hasMatchLabels, "matchLabels must not be created when absent")
+	})
+
+	t.Run("does not inject when metricSelector key entirely absent", func(t *testing.T) {
+		spec := map[string]interface{}{
+			"metrics": []interface{}{
+				map[string]interface{}{
+					"type":     "External",
+					"external": map[string]interface{}{"metricName": "some_metric"},
+				},
+			},
+		}
+		autoInjectFields(spec, "my-worker-abc123", "my-worker", "abc123", "my-temporal-ns", podLabels, metricLabels)
+		ext := spec["metrics"].([]interface{})[0].(map[string]interface{})["external"].(map[string]interface{})
+		_, hasMetricSelector := ext["metricSelector"]
+		assert.False(t, hasMetricSelector, "metricSelector must not be created when absent")
+	})
+
+	t.Run("HPA and WPA shapes coexist in the same metrics list", func(t *testing.T) {
+		spec := map[string]interface{}{"metrics": []interface{}{hpaEntry(map[string]interface{}{}), wpaEntry(map[string]interface{}{})}}
+		autoInjectFields(spec, "my-worker-abc123", "my-worker", "abc123", "my-temporal-ns", podLabels, metricLabels)
+		// HPA entry (index 0) still gets labels on its own path.
+		hpaML := spec["metrics"].([]interface{})[0].(map[string]interface{})["external"].(map[string]interface{})["metric"].(map[string]interface{})["selector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
+		assert.Equal(t, "default_my-worker", hpaML["temporal_worker_deployment_name"])
+		// WPA entry (index 1) gets labels on its path.
+		assertInjected(t, wpaMatchLabels(t, spec, 1))
+	})
+
+	t.Run("no-op when metricSelectorLabels is nil", func(t *testing.T) {
+		spec := map[string]interface{}{"metrics": []interface{}{wpaEntry(map[string]interface{}{})}}
+		autoInjectFields(spec, "my-worker-abc123", "my-worker", "abc123", "my-temporal-ns", podLabels, nil)
+		assert.Empty(t, wpaMatchLabels(t, spec, 0), "no metric labels should be injected when metricSelectorLabels is nil")
+	})
+}
+
 func TestStripMetricLabelPrefix(t *testing.T) {
 	labels := map[string]string{
 		"temporal_worker_deployment_name": "default_my-worker",
@@ -515,7 +631,7 @@ func TestRenderWorkerResourceTemplate(t *testing.T) {
 	}
 	buildID := "abc123"
 
-	obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", false)
+	obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", false, []string{"HorizontalPodAutoscaler"})
 	require.NoError(t, err)
 
 	// Check metadata — name follows the hash-suffix formula
@@ -587,7 +703,7 @@ func TestRenderWorkerResourceTemplate_StripsTemporalMetricLabelPrefix(t *testing
 		ObjectMeta: metav1.ObjectMeta{Name: "my-worker-abc123", Namespace: "default"},
 	}
 
-	obj, err := RenderWorkerResourceTemplate(wrt, deployment, "abc123", "my-temporal-ns", true)
+	obj, err := RenderWorkerResourceTemplate(wrt, deployment, "abc123", "my-temporal-ns", true, []string{"HorizontalPodAutoscaler"})
 	require.NoError(t, err)
 
 	ml := obj.Object["spec"].(map[string]interface{})["metrics"].([]interface{})[0].(map[string]interface{})["external"].(map[string]interface{})["metric"].(map[string]interface{})["selector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
@@ -653,7 +769,7 @@ func TestRenderWorkerResourceTemplate_MetricTemplateVars(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "my-worker-abc123", Namespace: "default"},
 	}
 
-	obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", false)
+	obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", false, []string{"ScaledObject"})
 	require.NoError(t, err)
 
 	annotations := obj.GetAnnotations()
@@ -711,7 +827,7 @@ func TestRenderWorkerResourceTemplate_MetricTemplateVarsStripPrefix(t *testing.T
 		ObjectMeta: metav1.ObjectMeta{Name: "my-worker-abc123", Namespace: "default"},
 	}
 
-	obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", true)
+	obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", true, []string{"ScaledObject"})
 	require.NoError(t, err)
 
 	promMD := obj.Object["spec"].(map[string]interface{})["triggers"].([]interface{})[0].(map[string]interface{})["metadata"].(map[string]interface{})
@@ -888,4 +1004,54 @@ func TestHasScaleTarget(t *testing.T) {
 		}`)
 		assert.False(t, HasScaleTarget(raw))
 	})
+}
+
+func TestRenderWorkerResourceTemplate_RejectsKindOutsideAllowList(t *testing.T) {
+	hpaObject := func() map[string]interface{} {
+		return map[string]interface{}{
+			"apiVersion": "autoscaling/v2",
+			"kind":       "HorizontalPodAutoscaler",
+			"spec": map[string]interface{}{
+				"scaleTargetRef": map[string]interface{}{},
+				"minReplicas":    float64(2),
+				"maxReplicas":    float64(10),
+			},
+		}
+	}
+	renderWRT := func(t *testing.T, embeddedObj map[string]interface{}, allowedKinds []string) (*unstructured.Unstructured, error) {
+		t.Helper()
+		rawBytes, err := json.Marshal(embeddedObj)
+		require.NoError(t, err)
+		wrt := &temporaliov1alpha1.WorkerResourceTemplate{
+			ObjectMeta: metav1.ObjectMeta{Name: "my-wrt", Namespace: "default"},
+			Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
+				WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: "my-worker"},
+				Template:            runtime.RawExtension{Raw: rawBytes},
+			},
+		}
+		deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "my-worker-abc123", Namespace: "default"}}
+		return RenderWorkerResourceTemplate(wrt, deployment, "abc123", "my-temporal-ns", false, allowedKinds)
+	}
+
+	deploymentKind := map[string]interface{}{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"spec":       map[string]interface{}{},
+	}
+
+	obj, err := renderWRT(t, deploymentKind, []string{"HorizontalPodAutoscaler"})
+	require.Error(t, err)
+	assert.Nil(t, obj)
+	assert.Contains(t, err.Error(), "spec validation failed")
+	assert.Contains(t, err.Error(), "not in the allowed list")
+
+	obj, err = renderWRT(t, hpaObject(), nil)
+	require.Error(t, err, "empty allow list must reject every kind (deny-all)")
+	assert.Nil(t, obj)
+	assert.Contains(t, err.Error(), "not in the allowed list")
+
+	obj, err = renderWRT(t, hpaObject(), []string{"HorizontalPodAutoscaler"})
+	require.NoError(t, err)
+	require.NotNil(t, obj)
+	assert.Equal(t, "HorizontalPodAutoscaler", obj.GetKind())
 }

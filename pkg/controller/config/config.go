@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 
+	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
 	sdkclient "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/log"
@@ -18,6 +19,15 @@ type Option func(*Config)
 
 // Config holds the options for a controller under construction
 type Config struct {
+	// ControllerIdentity is the identity prefix under which the controller
+	// claims Worker Deployments (env: CONTROLLER_IDENTITY).
+	ControllerIdentity string
+	// ControllerIdentitySuffix disambiguates controllers sharing an identity
+	// prefix, by convention the controller namespace's UID (env:
+	// CONTROLLER_IDENTITY_SUFFIX). The full identity reported to the Temporal
+	// server is "ControllerIdentity/ControllerIdentitySuffix".
+	ControllerIdentitySuffix string
+
 	CreateClient        clientpool.CreateClientFunc
 	CustomClientOptions func(sdkclient.Options) sdkclient.Options
 	DefaultClient       bool
@@ -50,15 +60,31 @@ type Config struct {
 	// controller-managed external metric matchLabels in rendered
 	// WorkerResourceTemplates.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
+	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate
+	// objects; an empty list rejects every kind.
+	WRTAllowedKinds []string
 }
 
 // ConfigFromEnv returns a new Config struct popualated with any options read
 // from environs variables and default values.
 func ConfigFromEnv() Config {
 	return Config{
-		PoolLogger: defaultPoolLogger(),
+		ControllerIdentity:       os.Getenv(IdentityEnvKey),
+		ControllerIdentitySuffix: os.Getenv(IdentitySuffixEnvKey),
+		PoolLogger:               defaultPoolLogger(),
 		MaxDeploymentVersionsIneligibleForDeletion: GetControllerMaxDeploymentVersionsIneligibleForDeletion(),
+		WRTAllowedKinds: temporaliov1alpha1.AllowedKindsFromEnv(),
 	}
+}
+
+// GetControllerIdentity returns the full identity string
+// ("ControllerIdentity/ControllerIdentitySuffix") reported to the Temporal
+// server, or the empty string when either part is unset.
+func (c Config) GetControllerIdentity() string {
+	if c.ControllerIdentity == "" || c.ControllerIdentitySuffix == "" {
+		return ""
+	}
+	return c.ControllerIdentity + "/" + c.ControllerIdentitySuffix
 }
 
 // defaultPoolLogger returns the Temporal SDK logger used for the internally-built client pool
@@ -95,6 +121,18 @@ func WithDefaultClient(customize ...func(sdkclient.Options) sdkclient.Options) O
 	}
 }
 
+// WithControllerIdentity sets the identity the controller reports to the
+// Temporal server, as the "prefix/suffix" pair. The prefix identifies the
+// deployment; the suffix disambiguates controller instances, by convention the
+// controller namespace's UID. When not supplied, the identity falls back to
+// CONTROLLER_IDENTITY and CONTROLLER_IDENTITY_SUFFIX from the environment.
+func WithControllerIdentity(prefix, suffix string) Option {
+	return func(c *Config) {
+		c.ControllerIdentity = prefix
+		c.ControllerIdentitySuffix = suffix
+	}
+}
+
 // WithMaxDeploymentVersionsIneligibleForDeletion sets the cap on how many
 // worker deployment versions may be ineligible for deletion before the
 // controller stops deploying new versions. When unset, the built-in default is
@@ -105,8 +143,9 @@ func WithMaxDeploymentVersionsIneligibleForDeletion(n int32) Option {
 	}
 }
 
-// WithDisableDeprecatedTWD disables watching the deprecated
-// TemporalWorkerDeployment CRD. Set when the CRD is not installed.
+// WithDisableDeprecatedTWD skips the deprecated TemporalWorkerDeployment watch and
+// legacy migration. When unset or false, the watch is wired only if the cluster
+// serves the kind. Applies only to New; standalone reconcilers always auto-detect.
 func WithDisableDeprecatedTWD(disable bool) Option {
 	return func(c *Config) {
 		c.DisableDeprecatedTWD = disable
@@ -135,5 +174,12 @@ func WithDisableRecoverPanic(disable bool) Option {
 func WithWRTHPAMatchLabelsStripTemporalPrefix(strip bool) Option {
 	return func(c *Config) {
 		c.WRTHPAMatchLabelsStripTemporalPrefix = strip
+	}
+}
+
+// WithWRTAllowedKinds sets the kinds permitted as WorkerResourceTemplate objects.
+func WithWRTAllowedKinds(kinds []string) Option {
+	return func(c *Config) {
+		c.WRTAllowedKinds = kinds
 	}
 }

@@ -99,10 +99,8 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: spec.serviceAccountName
-        # ALLOWED_KINDS controls which resource kinds are accepted by the
-        # WorkerResourceTemplate validating webhook. Derived from
-        # workerResourceTemplate.allowedResources[*].kinds in values.yaml.
-        # An empty value rejects all kinds — at least one must be configured.
+        # ALLOWED_KINDS lists the WRT kinds allowed, from workerResourceTemplate.allowedResources[*].kinds;
+        # enforced by the webhook and at reconcile time; empty rejects all.
         {{- $allKinds := list -}}
         {{- range .Values.workerResourceTemplate.allowedResources -}}
           {{- range .kinds -}}

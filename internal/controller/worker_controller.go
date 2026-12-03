@@ -113,14 +113,6 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	l := log.FromContext(ctx)
 
-	// Fallback identity check for when the reconciler is used as a library and
-	// main() is not in the call path. main() is kept as the primary check for
-	// faster feedback in normal Helm-based deployments.
-	if config.GetControllerIdentity() == "" {
-		return ctrl.Result{}, errors.New(fmt.Sprintf("%s and %s are not set",
-			config.IdentityEnvKey, config.IdentitySuffixEnvKey))
-	}
-
 	l.V(1).Info("Running Reconcile loop")
 
 	// Fetch the worker deployment
@@ -281,7 +273,7 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		connection.Spec,
 		workerDeploy.Spec.WorkerOptions.TemporalNamespace,
 		workerDeploy.Namespace,
-		config.GetControllerIdentity(),
+		r.Config.GetControllerIdentity(),
 	)
 	if err != nil {
 		var authErr *clientpool.AuthConfigError
@@ -334,7 +326,7 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		k8sState.Deployments,
 		targetBuildID,
 		workerDeploy.Spec.RolloutStrategy.Strategy,
-		config.GetControllerIdentity(),
+		r.Config.GetControllerIdentity(),
 	)
 	if err != nil {
 		if shouldEvictClient(err) {
@@ -610,7 +602,7 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 		connection.Spec,
 		workerDeploy.Spec.WorkerOptions.TemporalNamespace,
 		workerDeploy.Namespace,
-		config.GetControllerIdentity(),
+		r.Config.GetControllerIdentity(),
 	)
 	if err != nil {
 		return fmt.Errorf("unable to create TemporalClient: %w", err)
@@ -649,7 +641,7 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 		if _, err := deploymentHandler.SetRampingVersion(ctx, sdkclient.WorkerDeploymentSetRampingVersionOptions{
 			BuildID:    "",
 			Percentage: 0,
-			Identity:   config.GetControllerIdentity(),
+			Identity:   r.Config.GetControllerIdentity(),
 		}); err != nil {
 			return fmt.Errorf("unable to clear ramping version: %w", err)
 		}
@@ -671,7 +663,7 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 		if _, err := deploymentHandler.SetCurrentVersion(ctx, sdkclient.WorkerDeploymentSetCurrentVersionOptions{
 			BuildID:                 "", // empty = unversioned
 			ConflictToken:           resp.ConflictToken,
-			Identity:                config.GetControllerIdentity(),
+			Identity:                r.Config.GetControllerIdentity(),
 			IgnoreMissingTaskQueues: true,
 		}); err != nil {
 			return fmt.Errorf("unable to set current version to unversioned: %w", err)
@@ -710,7 +702,7 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 		if _, err := deploymentHandler.DeleteVersion(ctx, sdkclient.WorkerDeploymentDeleteVersionOptions{
 			BuildID:      buildID,
 			SkipDrainage: true,
-			Identity:     config.GetControllerIdentity(),
+			Identity:     r.Config.GetControllerIdentity(),
 		}); err != nil {
 			return fmt.Errorf("unable to delete version %s (will retry): %w", buildID, err)
 		}
@@ -720,7 +712,7 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 	l.Info("Attempting to delete worker deployment from Temporal server", "name", workerDeploymentName)
 	if _, err := temporalClient.WorkerDeploymentClient().Delete(ctx, sdkclient.WorkerDeploymentDeleteOptions{
 		Name:     workerDeploymentName,
-		Identity: config.GetControllerIdentity(),
+		Identity: r.Config.GetControllerIdentity(),
 	}); err != nil {
 		return fmt.Errorf("unable to delete worker deployment %s (will retry): %w", workerDeploymentName, err)
 	}
@@ -953,6 +945,16 @@ func (r *WorkerDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return []string{wrt.Spec.EffectiveWorkerDeploymentName()}
 	}); err != nil {
 		return err
+	}
+
+	// Auto-detect the deprecated kind unless explicitly disabled; resolving the flag
+	// here skips both the watch and the migration when it is absent.
+	if !r.Config.DisableDeprecatedTWD {
+		if !DeprecatedKindServed(mgr, &temporaliov1alpha1.TemporalWorkerDeployment{}) {
+			r.Config.DisableDeprecatedTWD = true
+			mgr.GetLogger().Info("skipping deprecated watch: kind not served by the cluster",
+				"groupKind", "TemporalWorkerDeployment.temporal.io")
+		}
 	}
 
 	recoverPanic := !r.Config.DisableRecoverPanic
