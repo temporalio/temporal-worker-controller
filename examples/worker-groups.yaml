@@ -7,7 +7,8 @@
 #
 # Every group gets its own Deployment per version and the same TEMPORAL_DEPLOYMENT_NAME
 # and TEMPORAL_WORKER_BUILD_ID, so a Pinned workflow's activities stay on its build.
-# Your worker picks its task queues; here it reads WORKER_GROUP.
+# The controller also sets TEMPORAL_WORKER_GROUP to the group's name; your worker can
+# read it to pick its task queues.
 #
 # Apply:
 #   kubectl apply -f examples/worker-groups.yaml
@@ -31,9 +32,6 @@ spec:
             containers:
               - name: worker
                 image: registry.example.com/documents:v42
-                env:
-                  - name: WORKER_GROUP
-                    value: workflows
                 readinessProbe:
                   httpGet:
                     path: /ready
@@ -48,9 +46,6 @@ spec:
             containers:
               - name: worker
                 image: registry.example.com/documents:v42
-                env:
-                  - name: WORKER_GROUP
-                    value: parse
                 resources:
                   requests:
                     # The CPU utilization HPA in wrt-hpa-worker-group.yaml needs a CPU request.
@@ -69,9 +64,6 @@ spec:
             containers:
               - name: worker
                 image: registry.example.com/documents:v42
-                env:
-                  - name: WORKER_GROUP
-                    value: extract
                 resources:
                   requests:
                     cpu: "2"

@@ -7,6 +7,7 @@ package k8s_test
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,15 @@ func deploymentStateFor(t *testing.T, objs ...client.Object) *k8s.DeploymentStat
 	state, err := k8s.GetDeploymentState(context.Background(), c, "default", "test-worker", "test-worker")
 	require.NoError(t, err)
 	return state
+}
+
+func envValue(c corev1.Container, name string) string {
+	for _, e := range c.Env {
+		if e.Name == name {
+			return e.Value
+		}
+	}
+	return ""
 }
 
 func deploymentNames(ds []*appsv1.Deployment) []string {
@@ -238,8 +248,19 @@ func TestNewWorkerGroupDeploymentWithOwnerRef(t *testing.T) {
 	assert.Equal(t, "activities", activities.Spec.Template.Spec.ServiceAccountName)
 	assert.Equal(t, "registry.example.com/payments/activities:v1.2.4", activities.Spec.Template.Spec.Containers[0].Image)
 	assert.Equal(t, temporaliov1alpha1.DefaultDeploymentStrategy(), activities.Spec.Strategy)
-	assert.Equal(t, workflows.Spec.Template.Spec.Containers[0].Env, activities.Spec.Template.Spec.Containers[0].Env,
-		"every group gets the same controller-injected env")
+	assert.Equal(t, "activities", envValue(activities.Spec.Template.Spec.Containers[0], k8s.EnvTemporalWorkerGroup))
+	assert.Equal(t, "workflows", envValue(workflows.Spec.Template.Spec.Containers[0], k8s.EnvTemporalWorkerGroup))
+	withoutGroup := func(env []corev1.EnvVar) []corev1.EnvVar {
+		return slices.DeleteFunc(slices.Clone(env), func(e corev1.EnvVar) bool { return e.Name == k8s.EnvTemporalWorkerGroup })
+	}
+	assert.Equal(t, withoutGroup(workflows.Spec.Template.Spec.Containers[0].Env), withoutGroup(activities.Spec.Template.Spec.Containers[0].Env),
+		"groups differ only in TEMPORAL_WORKER_GROUP")
+
+	single := identityFixture("")
+	d := k8s.NewDeploymentWithOwnerRef(&single.TypeMeta, &single.ObjectMeta, &single.Spec, wdName, buildID, identityConnection)
+	for _, e := range d.Spec.Template.Spec.Containers[0].Env {
+		assert.NotEqual(t, k8s.EnvTemporalWorkerGroup, e.Name, "a spec without groups keeps its pod template unchanged")
+	}
 
 	for _, missing := range []string{"missing", temporaliov1alpha1.DefaultWorkerGroupName} {
 		_, err = k8s.NewWorkerGroupDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, wdName, buildID, missing, identityConnection)

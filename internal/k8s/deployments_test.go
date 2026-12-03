@@ -991,7 +991,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
 		c := podSpec.Containers[0]
 
 		e, ok := getEnv(c, "TEMPORAL_TLS")
@@ -1023,7 +1023,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
 		c := podSpec.Containers[0]
 
 		e, ok := getEnv(c, "TEMPORAL_TLS")
@@ -1033,6 +1033,21 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 		_, ok = getEnv(c, "TEMPORAL_TLS_SERVER_CA_CERT_PATH")
 		assert.True(t, ok)
 		assert.True(t, hasMount(c, "temporal-tls-ca"))
+	})
+
+	t.Run("worker group is set only when given", func(t *testing.T) {
+		connection := temporaliov1alpha1.ConnectionSpec{HostPort: "temporal.internal:7233"}
+
+		podSpec := newPodSpec()
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "activities")
+		e, ok := getEnv(podSpec.Containers[0], "TEMPORAL_WORKER_GROUP")
+		require.True(t, ok)
+		assert.Equal(t, "activities", e.Value)
+
+		podSpec = newPodSpec()
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
+		_, ok = getEnv(podSpec.Containers[0], "TEMPORAL_WORKER_GROUP")
+		assert.False(t, ok)
 	})
 
 	t.Run("no CA cert configured means no CA volume or mount", func(t *testing.T) {
@@ -1045,7 +1060,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
 		c := podSpec.Containers[0]
 
 		_, ok := getEnv(c, "TEMPORAL_TLS_SERVER_CA_CERT_PATH")

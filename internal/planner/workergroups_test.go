@@ -371,6 +371,7 @@ func TestGetUpdateDeployments_PodTemplateDriftPerGroup(t *testing.T) {
 	assert.Equal(t, "activities:v2", updated.Spec.Template.Spec.Containers[0].Image, "rebuilt from the group's own template")
 	assert.Equal(t, "activities", updated.Spec.Selector.MatchLabels[k8s.WorkerGroupLabel])
 	assert.Equal(t, "activities", updated.Spec.Template.Labels[k8s.WorkerGroupLabel])
+	assert.Contains(t, updated.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{Name: k8s.EnvTemporalWorkerGroup, Value: "activities"})
 }
 
 func TestGetUpdateDeployments_StrategyPerGroup(t *testing.T) {

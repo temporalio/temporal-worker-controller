@@ -778,6 +778,7 @@ func updateDeploymentWithPodTemplateSpec(
 		temporalNamespace,
 		workerDeploymentName,
 		buildID,
+		deployment.Spec.Selector.MatchLabels[k8s.WorkerGroupLabel],
 	)
 
 	// Build new pod annotations

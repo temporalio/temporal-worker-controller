@@ -157,6 +157,10 @@ The worker *must* use this to configure its `worker.DeploymentOptions`.
 The build ID for this specific version, derived from the container image tag and hash of the target pod template.
 The worker *must* use this to configure its `worker.DeploymentOptions`.
 
+### TEMPORAL_WORKER_GROUP
+The name of the pod's [worker group](worker-groups.md). Set only when the `WorkerDeployment` uses `spec.workerGroups`.
+The worker can use this to choose which task queues to poll.
+
 ## Resource Management Concepts
 
 ### Rainbow Deployments

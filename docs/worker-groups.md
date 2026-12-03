@@ -29,9 +29,6 @@ spec:
             containers:
               - name: worker
                 image: registry.example.com/documents:v42
-                env:
-                  - name: WORKER_GROUP
-                    value: workflows
     - name: parse
       deployment:
         # Omit replicas to let an autoscaler own this group.
@@ -43,9 +40,6 @@ spec:
             containers:
               - name: worker
                 image: registry.example.com/documents:v42
-                env:
-                  - name: WORKER_GROUP
-                    value: parse
                 resources:
                   requests:
                     cpu: "1"
@@ -57,9 +51,6 @@ spec:
             containers:
               - name: worker
                 image: registry.example.com/documents:v42
-                env:
-                  - name: WORKER_GROUP
-                    value: extract
   rollout:
     strategy: Progressive
     steps:
@@ -74,7 +65,7 @@ spec:
     temporalNamespace: documents
 ```
 
-A `WorkerDeployment` sets exactly one of `spec.workerGroups` and `spec.deployment`. Your workers decide which task queues each group polls, here from `WORKER_GROUP`. The controller injects the same `TEMPORAL_DEPLOYMENT_NAME` and `TEMPORAL_WORKER_BUILD_ID` into every group.
+A `WorkerDeployment` sets exactly one of `spec.workerGroups` and `spec.deployment`. The controller injects the same `TEMPORAL_DEPLOYMENT_NAME` and `TEMPORAL_WORKER_BUILD_ID` into every group, and the group's name as `TEMPORAL_WORKER_GROUP`. Your workers decide which task queues each group polls, for example from `TEMPORAL_WORKER_GROUP`.
 
 A full example is in [examples/worker-groups.yaml](../examples/worker-groups.yaml).
 

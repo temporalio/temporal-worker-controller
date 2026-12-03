@@ -61,6 +61,7 @@ const (
 	EnvTemporalNamespace           = "TEMPORAL_NAMESPACE"
 	EnvTemporalDeploymentName      = "TEMPORAL_DEPLOYMENT_NAME"
 	EnvTemporalWorkerBuildID       = "TEMPORAL_WORKER_BUILD_ID"
+	EnvTemporalWorkerGroup         = "TEMPORAL_WORKER_GROUP"
 	EnvTemporalTLS                 = "TEMPORAL_TLS"
 	EnvTemporalTLSServerName       = "TEMPORAL_TLS_SERVER_NAME"
 	EnvTemporalTLSClientKeyPath    = "TEMPORAL_TLS_CLIENT_KEY_PATH"
@@ -478,6 +479,7 @@ func NewWorkerGroupDeploymentWithOwnerRef(
 		spec.WorkerOptions.TemporalNamespace,
 		workerDeploymentName,
 		buildID,
+		selectorLabels[WorkerGroupLabel],
 	)
 	depSpec.Template.Spec = *podSpec
 
@@ -595,13 +597,15 @@ func ComputePodTemplateSpecHash(template corev1.PodTemplateSpec) string {
 
 // ApplyControllerPodSpecModifications applies controller-managed environment variables and
 // volume mounts to a pod spec. This is used both when creating new deployments and when
-// updating existing deployments for drift detection.
+// updating existing deployments for drift detection. An empty workerGroup, as for a spec
+// without worker groups, sets no TEMPORAL_WORKER_GROUP.
 func ApplyControllerPodSpecModifications(
 	podSpec *corev1.PodSpec,
 	connection temporaliov1alpha1.ConnectionSpec,
 	temporalNamespace string,
 	workerDeploymentName string,
 	buildID string,
+	workerGroup string,
 ) {
 	// Add environment variables to containers
 	for i, container := range podSpec.Containers {
@@ -623,6 +627,9 @@ func ApplyControllerPodSpecModifications(
 				Value: buildID,
 			},
 		)
+		if workerGroup != "" {
+			container.Env = append(container.Env, corev1.EnvVar{Name: EnvTemporalWorkerGroup, Value: workerGroup})
+		}
 		podSpec.Containers[i] = container
 	}
 
