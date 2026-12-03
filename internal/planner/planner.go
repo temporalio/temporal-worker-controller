@@ -1303,7 +1303,7 @@ func isRollbackScenario(
 	}
 
 	// The target version stopped being current outside the detection window, making it too old to trust immediate rollback
-	deactivatedAt := stoppedBeingCurrentAt(status.TargetVersion.BuildID, temporalState)
+	deactivatedAt := stoppedBeingCurrentAt(targetVersionInfo)
 	if time.Since(deactivatedAt) > window {
 		l.Info("Skipping rollback: the version stopped being current outside the rollback detection window",
 			"targetBuildID", status.TargetVersion.BuildID,
@@ -1324,30 +1324,14 @@ func isRollbackScenario(
 	return true
 }
 
-// stoppedBeingCurrentAt returns the latest time at which a previously current version can have
-// stopped being current. Two values bound it from above: the version's LastDeactivationTime, which
-// is also set when it stops ramping, and the time the next version became current after it. Taking
-// the earlier of the two keeps an aborted ramp of a long-replaced version from looking like a recent
-// replacement. When neither is known, it falls back to LastCurrentTime. The caller must check that
-// the version's LastCurrentTime is set.
-func stoppedBeingCurrentAt(buildID string, temporalState *temporal.TemporalWorkerState) time.Time {
-	target := temporalState.Versions[buildID]
-	var stopped *time.Time
-	if target.LastDeactivationTime != nil {
-		stopped = target.LastDeactivationTime
+// stoppedBeingCurrentAt returns when a previously current version stopped being current: its
+// LastDeactivationTime, or LastCurrentTime when the server doesn't report a deactivation. The
+// caller must check that LastCurrentTime is set.
+func stoppedBeingCurrentAt(v *temporal.VersionInfo) time.Time {
+	if v.LastDeactivationTime != nil {
+		return *v.LastDeactivationTime
 	}
-	for id, v := range temporalState.Versions {
-		if id == buildID || v == nil || v.LastCurrentTime == nil || !v.LastCurrentTime.After(*target.LastCurrentTime) {
-			continue
-		}
-		if stopped == nil || v.LastCurrentTime.Before(*stopped) {
-			stopped = v.LastCurrentTime
-		}
-	}
-	if stopped == nil {
-		return *target.LastCurrentTime
-	}
-	return *stopped
+	return *v.LastCurrentTime
 }
 
 // handleProgressiveRollout handles the progressive rollout strategy logic
