@@ -74,7 +74,7 @@ serviceAccountToken:
   audience: ""
   # Requested token lifetime in seconds. Kubernetes may issue a shorter token.
   expirationSeconds: 3600 # @schema minimum:600; maximum:31536000
-  # Directory mounted into the manager. The token file inside it is named token.
+  # Directory mounted into the controller pod. The token file inside it is named token.
   # Used only when audience is set.
   mountPath: /var/run/secrets/temporal.io/serviceaccount
 
