@@ -45,10 +45,15 @@ var (
 	WithDisableDeprecatedTWD                       = config.WithDisableDeprecatedTWD
 	WithDisableRecoverPanic                        = config.WithDisableRecoverPanic
 	WithDisableClusterConnections                  = config.WithDisableClusterConnections
+	WithServiceAccountTokenPath                    = config.WithServiceAccountTokenPath
+	WithServiceAccountTokenPathsByHost             = config.WithServiceAccountTokenPathsByHost
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 	WithControllerIdentity                         = config.WithControllerIdentity
 )
+
+// DefaultServiceAccountTokenPath is the projected token kubelet mounts on the controller pod.
+const DefaultServiceAccountTokenPath = clientpool.DefaultServiceAccountTokenPath
 
 // New returns a Controller wired with the given manager, or an
 // error if the options are misconfigured (e.g. both WithCreateClient and WithDefaultClient).
@@ -69,6 +74,8 @@ func New(mgr ctrl.Manager, opts ...Option) (*Controller, error) {
 			config.IdentityEnvKey, config.IdentitySuffixEnvKey)
 	}
 	pool := clientpool.New(cfg.PoolLogger, mgr.GetClient(), cfg.CustomClientOptions)
+	pool.ServiceAccountTokenPath = cfg.ServiceAccountTokenPath
+	pool.ServiceAccountTokenPathsByHost = cfg.ServiceAccountTokenPathsByHost
 	if cfg.CreateClient != nil {
 		pool.CreateClientFn = cfg.CreateClient
 	}

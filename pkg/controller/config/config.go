@@ -6,6 +6,7 @@ package config
 
 import (
 	"log/slog"
+	"maps"
 	"os"
 
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
@@ -60,6 +61,11 @@ type Config struct {
 	// controller-managed external metric matchLabels in rendered
 	// WorkerResourceTemplates.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
+	// ServiceAccountTokenPath is the shared token file for endpoints without
+	// an explicit entry in ServiceAccountTokenPathsByHost.
+	ServiceAccountTokenPath string
+	// ServiceAccountTokenPathsByHost maps exact spec.hostPort values to token files.
+	ServiceAccountTokenPathsByHost map[string]string
 	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate
 	// objects; an empty list rejects every kind.
 	WRTAllowedKinds []string
@@ -165,6 +171,23 @@ func WithDisableClusterConnections(disable bool) Option {
 func WithDisableRecoverPanic(disable bool) Option {
 	return func(c *Config) {
 		c.DisableRecoverPanic = disable
+	}
+}
+
+// WithServiceAccountTokenPath sets the shared token file for endpoints without
+// an endpoint-specific token file. When neither option is configured, the
+// controller uses the pod's default projected token.
+func WithServiceAccountTokenPath(path string) Option {
+	return func(c *Config) {
+		c.ServiceAccountTokenPath = path
+	}
+}
+
+// WithServiceAccountTokenPathsByHost sets token files keyed by exact spec.hostPort
+// values. If the map is nonempty, unlisted endpoints require a shared token file.
+func WithServiceAccountTokenPathsByHost(paths map[string]string) Option {
+	return func(c *Config) {
+		c.ServiceAccountTokenPathsByHost = maps.Clone(paths)
 	}
 }
 

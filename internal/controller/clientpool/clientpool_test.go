@@ -15,6 +15,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -520,6 +522,122 @@ func TestFetchAPIKey_CredentialClosureReadsLiveSecret(t *testing.T) {
 	token, err = cp.fetchAPIKeyFromSecret(context.Background(), "api-key-secret", "test-ns", "apikey")
 	require.NoError(t, err)
 	assert.Equal(t, "rotated-key", token)
+}
+
+func TestReadServiceAccountToken_Rotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte(" first-token \n"), 0o600))
+
+	token, err := readServiceAccountToken(path)
+	require.NoError(t, err)
+	assert.Equal(t, "first-token", token)
+
+	require.NoError(t, os.WriteFile(path, []byte("second-token"), 0o600))
+	token, err = readServiceAccountToken(path)
+	require.NoError(t, err)
+	assert.Equal(t, "second-token", token)
+}
+
+func TestFetchServiceAccountToken_MissingOrEmptyFile(t *testing.T) {
+	cp := newTestPool()
+	cp.ServiceAccountTokenPath = filepath.Join(t.TempDir(), "missing")
+	_, err := cp.fetchClientUsingServiceAccountToken(temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
+	}, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read service account token file")
+
+	path := filepath.Join(t.TempDir(), "empty")
+	require.NoError(t, os.WriteFile(path, []byte(" \n"), 0o600))
+	_, err = readServiceAccountToken(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "empty")
+}
+
+func TestServiceAccountTokenPathForEndpoint(t *testing.T) {
+	cp := newTestPool()
+	const east = "east.example.com:7233"
+	const west = "dns:///west.example.com:7233"
+	const other = "other.example.com:7233"
+	path, err := cp.serviceAccountTokenPath(east)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultServiceAccountTokenPath, path)
+
+	dir := t.TempDir()
+	eastPath := filepath.Join(dir, "east")
+	westPath := filepath.Join(dir, "west")
+	sharedPath := filepath.Join(dir, "shared")
+	require.NoError(t, os.WriteFile(eastPath, []byte("east-token"), 0o600))
+	require.NoError(t, os.WriteFile(westPath, []byte("west-token"), 0o600))
+	require.NoError(t, os.WriteFile(sharedPath, []byte("shared-token"), 0o600))
+	cp.ServiceAccountTokenPathsByHost = map[string]string{east: eastPath, west: westPath}
+
+	_, err = cp.serviceAccountTokenPath(other)
+	require.ErrorContains(t, err, other)
+	cp.ServiceAccountTokenPath = sharedPath
+
+	for _, test := range []struct{ hostPort, token string }{
+		{east, "east-token"},
+		{west, "west-token"},
+		{other, "shared-token"},
+	} {
+		path, err := cp.serviceAccountTokenPath(test.hostPort)
+		require.NoError(t, err)
+		token, err := readServiceAccountToken(path)
+		require.NoError(t, err)
+		assert.Equal(t, test.token, token)
+	}
+
+	require.NoError(t, os.Remove(eastPath))
+	_, err = cp.fetchClientUsingServiceAccountToken(temporaliov1alpha1.ConnectionSpec{HostPort: east}, nil)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, eastPath)
+}
+
+func TestFetchServiceAccountToken_SetsCredentialsAndTLS(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("sa-token"), 0o600))
+	cp := newTestPool()
+	cp.ServiceAccountTokenPath = path
+
+	a, err := cp.fetchClientUsingServiceAccountToken(temporaliov1alpha1.ConnectionSpec{
+		HostPort: "localhost:7233",
+		TLS:      &temporaliov1alpha1.ConnectionTLSConfig{ServerName: "temporal.internal"},
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{
+			Audience: "temporal",
+		},
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, temporaliov1alpha1.AuthModeServiceAccountToken, a.mode)
+	assert.NotNil(t, a.credentials)
+	require.NotNil(t, a.tls)
+	assert.Equal(t, "temporal.internal", a.tls.ServerName)
+	assert.Nil(t, a.tls.RootCAs)
+}
+
+func TestServiceAccountToken_SkipsCheckHealth(t *testing.T) {
+	mock := &mockSDKClient{}
+	cp := newTestPool()
+	auth := clientAuth{mode: temporaliov1alpha1.AuthModeServiceAccountToken}
+	require.NoError(t, cp.healthCheck(mock, auth))
+	assert.False(t, mock.checkHealthCalled)
+}
+
+func TestConnectionSpec_ServiceAccountTokenValidate(t *testing.T) {
+	spec := temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{},
+	}
+	require.Error(t, spec.Validate())
+	assert.Equal(t, temporaliov1alpha1.AuthModeServiceAccountToken, spec.AuthMode())
+
+	spec.ServiceAccountToken.Audience = "temporal"
+	require.NoError(t, spec.Validate())
+
+	tooSmall := int64(10)
+	spec.ServiceAccountToken.ExpirationSeconds = &tooSmall
+	require.Error(t, spec.Validate())
 }
 
 // ─── Tests: ParseClientSecret ─────────────────────────────────────────────────
