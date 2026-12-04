@@ -667,14 +667,48 @@ func TestGetClient_CacheHit_ReturnsCachedWithoutDialing(t *testing.T) {
 	})
 	stub := &mockSDKClient{}
 	cp.SetClientForTesting(ClientPoolKey{
-		HostPort:  "h:7233",
-		Namespace: "ns",
-		AuthMode:  temporaliov1alpha1.AuthModeNoCredentials,
+		HostPort:     "h:7233",
+		Namespace:    "ns",
+		K8sNamespace: "k8s-ns",
+		AuthMode:     temporaliov1alpha1.AuthModeNoCredentials,
 	}, stub)
 
 	got, _, err := cp.GetClient(context.Background(), spec, "ns", "k8s-ns", "identity")
 	require.NoError(t, err)
 	assert.Same(t, stub, got, "GetClient must return the cached client on a hit")
+}
+
+func TestGetClient_SeparateClientPerK8sNamespace(t *testing.T) {
+	apiKeySecret := func(ns string) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "temporal-api-key", Namespace: ns},
+			Type:       corev1.SecretTypeOpaque,
+			Data:       map[string][]byte{"api-key": []byte("key-for-" + ns)},
+		}
+	}
+	cp := newTestPoolWithFakeClient(apiKeySecret("ns-a"), apiKeySecret("ns-b"))
+	dials := 0
+	cp.dialFn = func(sdkclient.Options) (sdkclient.Client, error) {
+		dials++
+		return &mockSDKClient{}, nil
+	}
+	spec := temporaliov1alpha1.ConnectionSpec{
+		HostPort: "h:7233",
+		APIKeySecretRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: "temporal-api-key"},
+			Key:                  "api-key",
+		},
+	}
+
+	clientA, keyA, err := cp.GetClient(context.Background(), spec, "ns", "ns-a", "identity")
+	require.NoError(t, err)
+	clientB, keyB, err := cp.GetClient(context.Background(), spec, "ns", "ns-b", "identity")
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, dials, "each Kubernetes namespace must dial its own client")
+	assert.NotEqual(t, keyA, keyB)
+	assert.NotSame(t, clientA, clientB)
+	assert.Len(t, cp.Clients(), 2)
 }
 
 func TestGetClient_InvalidSpec_ReturnsAuthConfigError(t *testing.T) {
