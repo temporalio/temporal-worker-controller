@@ -258,6 +258,56 @@ func TestWorkerDeployment_DrainingReplicasWarning(t *testing.T) {
 	}
 }
 
+func TestWorkerDeployment_ValidateCreate_RollbackWindowWarning(t *testing.T) {
+	tests := map[string]struct {
+		window       *metav1.Duration
+		sunset       temporaliov1alpha1.SunsetStrategy
+		wantWarnings []string
+	}{
+		"default window and sunset delays": {},
+		"window within default sunset delays": {
+			window: &metav1.Duration{Duration: 24 * time.Hour},
+		},
+		"window longer than default sunset delays": {
+			window:       &metav1.Duration{Duration: 7 * 24 * time.Hour},
+			wantWarnings: []string{"spec.rollback.detectionWindowDuration (168h0m0s) is longer than spec.sunset.scaledownDelay + spec.sunset.deleteDelay (25h0m0s)"},
+		},
+		"window within raised sunset delays": {
+			window: &metav1.Duration{Duration: 7 * 24 * time.Hour},
+			sunset: temporaliov1alpha1.SunsetStrategy{
+				ScaledownDelay: &metav1.Duration{Duration: 24 * time.Hour},
+				DeleteDelay:    &metav1.Duration{Duration: 7 * 24 * time.Hour},
+			},
+		},
+		"default window longer than short sunset delays": {
+			sunset: temporaliov1alpha1.SunsetStrategy{
+				ScaledownDelay: &metav1.Duration{Duration: 10 * time.Minute},
+				DeleteDelay:    &metav1.Duration{Duration: 10 * time.Minute},
+			},
+			wantWarnings: []string{"spec.rollback.detectionWindowDuration (1h0m0s) is longer than"},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			dep := testhelpers.MakeWDWithName("valid-worker", "")
+			if tc.window != nil {
+				dep.Spec.Rollback = &temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: tc.window}
+			}
+			dep.Spec.SunsetStrategy = tc.sunset
+
+			webhook := &temporaliov1alpha1.WorkerDeployment{}
+			warns, err := webhook.ValidateCreate(context.Background(), dep)
+
+			require.NoError(t, err)
+			require.Len(t, warns, len(tc.wantWarnings))
+			for i, want := range tc.wantWarnings {
+				assert.Contains(t, warns[i], want)
+			}
+		})
+	}
+}
+
 func TestWorkerDeployment_ValidateUpdate(t *testing.T) {
 	tests := map[string]struct {
 		oldObj   runtime.Object
@@ -319,6 +369,24 @@ func TestWorkerDeployment_Default(t *testing.T) {
 				assert.Equal(t, time.Hour, obj.Spec.SunsetStrategy.ScaledownDelay.Duration)
 				require.NotNil(t, obj.Spec.SunsetStrategy.DeleteDelay)
 				assert.Equal(t, 24*time.Hour, obj.Spec.SunsetStrategy.DeleteDelay.Duration)
+			},
+		},
+		"leaves the rollback detection window unset": {
+			obj: testhelpers.MakeWDWithName("default-rollback-window", ""),
+			expected: func(t *testing.T, obj *temporaliov1alpha1.WorkerDeployment) {
+				assert.Nil(t, obj.Spec.Rollback)
+				assert.Equal(t, time.Hour, obj.Spec.Rollback.DetectionWindow())
+			},
+		},
+		"keeps an explicit rollback detection window": {
+			obj: func() *temporaliov1alpha1.WorkerDeployment {
+				wd := testhelpers.MakeWDWithName("explicit-rollback-window", "")
+				wd.Spec.Rollback = &temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 0}}
+				return wd
+			}(),
+			expected: func(t *testing.T, obj *temporaliov1alpha1.WorkerDeployment) {
+				require.NotNil(t, obj.Spec.Rollback.DetectionWindowDuration)
+				assert.Equal(t, time.Duration(0), obj.Spec.Rollback.DetectionWindowDuration.Duration)
 			},
 		},
 	}

@@ -115,9 +115,26 @@ rollout:
 
 ## Rollback Strategy
 
-The controller automatically detects rollbacks: if the target version was previously the current version within the last hour, it immediately routes 100% of traffic back to that version (AllAtOnce), regardless of the configured rollout strategy. This means setting your target version back to a prior build ID is enough to trigger a rollback — no special action or configuration required.
+The controller automatically detects rollbacks: if the target version was previously the current version and stopped being current within the rollback detection window (1 hour by default), it immediately routes 100% of traffic back to that version (AllAtOnce), regardless of the configured rollout strategy. A rollback does not wait for the gate workflow to succeed. This means setting your target version back to a prior build ID is enough to trigger a rollback — no special action or configuration required.
 
-Rollback behavior is not configurable: it always uses the AllAtOnce strategy with a fixed 1-hour eligibility window, so there is no `rollback` field in the spec.
+The window is set with `rollback.detectionWindowDuration` and is measured from the time the version stopped being current, so reverting to a long-stable version right after replacing it is detected as a rollback. Raise it if you want a return to a version replaced longer ago to count as a rollback too. On Temporal servers that don't report when a version stopped being current, the window is measured from when it last became current instead.
+
+A version can only be rolled back to while the controller still tracks it: once it has been Drained for `sunset.scaledownDelay` plus `sunset.deleteDelay` (25 hours by default), it is deleted, and a return to it is a normal rollout whatever the window. Raise those delays too if you need a longer window; the webhook warns when the window is longer than them.
+
+Set the window to `0s` to turn rollback detection off. A return to a previous version is then rolled out with the configured strategy, like any other change.
+
+```yaml
+rollout:
+  strategy: Progressive
+  steps:
+    - rampPercentage: 10
+      pauseDuration: 24h
+rollback:
+  detectionWindowDuration: 168h  # Treat a return to any version replaced in the last 7 days as a rollback
+sunset:
+  scaledownDelay: 24h
+  deleteDelay: 168h  # Keep drained versions long enough to roll back to them
+```
 
 > **Note:** Rollback is suppressed when the rollout strategy is `Manual`, since manual mode implies full user control.
 
