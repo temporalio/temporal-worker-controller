@@ -12,6 +12,7 @@ import (
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
+	"github.com/temporalio/temporal-worker-controller/internal/testhelpers"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,7 +27,7 @@ func TestMapToStatus(t *testing.T) {
 	healthySince := metav1.NewTime(now.Add(-2 * time.Hour))
 
 	// Create Kubernetes state
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"v1": {
 				ObjectMeta: metav1.ObjectMeta{
@@ -88,7 +89,7 @@ func TestMapToStatus(t *testing.T) {
 				UID:       types.UID("v3-uid"),
 			},
 		},
-	}
+	})
 
 	// Create Temporal state
 	temporalState := &temporal.TemporalWorkerState{
@@ -193,7 +194,7 @@ func TestMapWorkerDeploymentVersion(t *testing.T) {
 	healthySince := metav1.NewTime(now.Add(-1 * time.Hour))
 	drainedSince := now.Add(-30 * time.Minute)
 
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"v1": {
 				Status: appsv1.DeploymentStatus{
@@ -215,7 +216,7 @@ func TestMapWorkerDeploymentVersion(t *testing.T) {
 				UID:       types.UID("test-uid"),
 			},
 		},
-	}
+	})
 
 	temporalState := &temporal.TemporalWorkerState{
 		Versions: map[string]*temporal.VersionInfo{

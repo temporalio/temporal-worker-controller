@@ -608,6 +608,29 @@ func TestNewDeploymentWithOwnerRef_Labels(t *testing.T) {
 	}, deployment.Spec.Selector.MatchLabels)
 }
 
+func TestNewWorkerGroupDeploymentWithOwnerRef_GroupLabels(t *testing.T) {
+	template := corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "worker", Image: "worker:v1"}}}}
+	spec := &temporaliov1alpha1.WorkerDeploymentSpec{WorkerGroups: []temporaliov1alpha1.WorkerGroup{
+		{Name: "workflows", Deployment: appsv1.DeploymentSpec{Template: template}, DeploymentLabels: map[string]string{"team": "orders"}},
+		{Name: "activities", Deployment: appsv1.DeploymentSpec{Template: template}},
+	}}
+	build := func(group string) *appsv1.Deployment {
+		d, err := k8s.NewWorkerGroupDeploymentWithOwnerRef(&metav1.TypeMeta{}, &metav1.ObjectMeta{Name: "test-worker", Namespace: "default"},
+			spec, "test-deployment", "build123", group, temporaliov1alpha1.ConnectionSpec{})
+		require.NoError(t, err)
+		return d
+	}
+
+	workflows := build("workflows")
+	assert.Equal(t, "orders", workflows.Labels["team"])
+	assert.Equal(t, "workflows", workflows.Labels[k8s.WorkerGroupLabel])
+	assert.Equal(t, "team", workflows.Annotations[k8s.ManagedDeploymentLabelsAnnotation])
+
+	activities := build("activities")
+	assert.NotContains(t, activities.Labels, "team")
+	assert.NotContains(t, activities.Annotations, k8s.ManagedDeploymentLabelsAnnotation)
+}
+
 func TestApplyDeploymentLabels(t *testing.T) {
 	selector := map[string]string{
 		k8s.WorkerDeploymentNameLabel: "test-worker",
@@ -968,7 +991,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
 		c := podSpec.Containers[0]
 
 		e, ok := getEnv(c, "TEMPORAL_TLS")
@@ -1000,7 +1023,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
 		c := podSpec.Containers[0]
 
 		e, ok := getEnv(c, "TEMPORAL_TLS")
@@ -1010,6 +1033,21 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 		_, ok = getEnv(c, "TEMPORAL_TLS_SERVER_CA_CERT_PATH")
 		assert.True(t, ok)
 		assert.True(t, hasMount(c, "temporal-tls-ca"))
+	})
+
+	t.Run("worker group is set only when given", func(t *testing.T) {
+		connection := temporaliov1alpha1.ConnectionSpec{HostPort: "temporal.internal:7233"}
+
+		podSpec := newPodSpec()
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "activities")
+		e, ok := getEnv(podSpec.Containers[0], "TEMPORAL_WORKER_GROUP")
+		require.True(t, ok)
+		assert.Equal(t, "activities", e.Value)
+
+		podSpec = newPodSpec()
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
+		_, ok = getEnv(podSpec.Containers[0], "TEMPORAL_WORKER_GROUP")
+		assert.False(t, ok)
 	})
 
 	t.Run("no CA cert configured means no CA volume or mount", func(t *testing.T) {
@@ -1022,7 +1060,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
 		c := podSpec.Containers[0]
 
 		_, ok := getEnv(c, "TEMPORAL_TLS_SERVER_CA_CERT_PATH")

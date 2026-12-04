@@ -29,8 +29,8 @@ The Kubernetes Custom Resource Definition that manages one Temporal Worker Deplo
 The actual Kubernetes `Deployment` resources that run worker pods. The controller automatically creates these - you don't manage them directly.
 
 **Key characteristics:**
-- Multiple Kubernetes `Deployment` resources per `WorkerDeployment` Custom Resource (one per version)
-- Named with the pattern: `{worker-deployment-name}-{build-id}` (e.g., `staging/payment-processor-v1.5.1`)
+- Multiple Kubernetes `Deployment` resources per `WorkerDeployment` Custom Resource (one per version, or one per [worker group](#worker-groups) per version)
+- Named with the pattern: `{worker-deployment-name}-{build-id}` (e.g., `staging/payment-processor-v1.5.1`). With worker groups, `{worker-deployment-name}-{group}-{build-id}-{hash}`
 - Each runs a specific version of your worker code
 
 ### Key Relationship
@@ -134,6 +134,9 @@ Defines how Drained versions are cleaned up:
 ### Template
 The pod template used for the target version of this worker deployment. Similar to the pod template used in a standar Kubernetes `Deployment`, but managed by the controller.
 
+### Worker Groups
+Named groups of workers in one `WorkerDeployment`, set with `spec.workerGroups` in place of `spec.deployment`. Each group has its own Kubernetes `Deployment` spec, so its own pod template, replicas and placement. All groups share the Worker Deployment name and Build ID, so they belong to one Worker Deployment Version and roll out together. See [Worker Groups](worker-groups.md).
+
 ## Environment Variables
 
 The controller automatically sets these environment variables for all worker pods:
@@ -153,6 +156,10 @@ The worker *must* use this to configure its `worker.DeploymentOptions`.
 ### TEMPORAL_WORKER_BUILD_ID
 The build ID for this specific version, derived from the container image tag and hash of the target pod template.
 The worker *must* use this to configure its `worker.DeploymentOptions`.
+
+### TEMPORAL_WORKER_GROUP
+The name of the pod's [worker group](worker-groups.md). Set only when the `WorkerDeployment` uses `spec.workerGroups`.
+The worker can use this to choose which task queues to poll.
 
 ## Resource Management Concepts
 
