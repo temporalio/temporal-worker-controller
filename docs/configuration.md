@@ -365,7 +365,16 @@ creds := client.NewAPIKeyDynamicCredentials(func(ctx context.Context) (string, e
 })
 ```
 
-The controller uses its own pod token, not the worker token. By default that file is `/var/run/secrets/kubernetes.io/serviceaccount/token`, whose audience is the Kubernetes API server. When Temporal expects a different audience, project a token onto the controller and pass `--service-account-token-path`. The Helm chart does this when `serviceAccountToken.audience` is set:
+The controller uses its own pod token, not the worker token. By default that file is `/var/run/secrets/kubernetes.io/serviceaccount/token`, whose audience is the Kubernetes API server. When Temporal expects a different audience, project a token onto the controller and pass `--service-account-token-path`. 
+
+> [!NOTE]
+> The Helm chart does this when `serviceAccountToken.audience` is set in the `values.yaml` file:
+>
+> ```yaml
+> serviceAccountToken:
+>  audience: temporal
+>  expirationSeconds: 3600
+> ```
 
 ```yaml
 serviceAccountToken:
