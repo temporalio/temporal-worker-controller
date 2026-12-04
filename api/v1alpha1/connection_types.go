@@ -131,8 +131,8 @@ type ConnectionSpec struct {
 	// ServiceAccountToken configures bearer authentication with a projected
 	// Kubernetes ServiceAccount token. Mutually exclusive with MutualTLSSecretRef
 	// and APIKeySecretRef. Worker pods get a projected token volume and
-	// TEMPORAL_API_KEY_FILE. The controller reads the token file given by
-	// --service-account-token-path.
+	// TEMPORAL_API_KEY_FILE. The controller selects a token file from its
+	// endpoint-specific or shared token configuration.
 	// +optional
 	ServiceAccountToken *ServiceAccountTokenAuth `json:"serviceAccountToken,omitempty"`
 }

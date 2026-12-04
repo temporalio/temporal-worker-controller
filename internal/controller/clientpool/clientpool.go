@@ -79,9 +79,12 @@ type ClientPool struct {
 	// DefaultCreateClient; a wrapper overrides it to own construction.
 	CreateClientFn CreateClientFunc
 
-	// ServiceAccountTokenPath is the file re-read on each RPC when a Connection
-	// uses serviceAccountToken. Empty uses DefaultServiceAccountTokenPath.
+	// ServiceAccountTokenPath is the shared token file for endpoints without
+	// a configured token file.
 	ServiceAccountTokenPath string
+
+	// ServiceAccountTokenPathsByHost maps exact spec.hostPort values to token files.
+	ServiceAccountTokenPathsByHost map[string]string
 }
 
 type AuthConfigError struct{ Err error }
@@ -298,17 +301,20 @@ func (cp *ClientPool) fetchClientUsingAPIKeySecret(spec v1alpha1.ConnectionSpec,
 	}, nil
 }
 
-func (cp *ClientPool) serviceAccountTokenPath() string {
-	if cp.ServiceAccountTokenPath != "" {
-		return cp.ServiceAccountTokenPath
+func (cp *ClientPool) serviceAccountTokenPath(hostPort string) (string, error) {
+	if path, ok := cp.ServiceAccountTokenPathsByHost[hostPort]; ok {
+		return path, nil
 	}
-	return DefaultServiceAccountTokenPath
+	if cp.ServiceAccountTokenPath != "" {
+		return cp.ServiceAccountTokenPath, nil
+	}
+	if len(cp.ServiceAccountTokenPathsByHost) > 0 {
+		return "", fmt.Errorf("no service account token file configured for Temporal endpoint %q", hostPort)
+	}
+	return DefaultServiceAccountTokenPath, nil
 }
 
-// fetchServiceAccountToken reads the controller's projected token. The credentials
-// callback calls this on every RPC so a kubelet rotation is picked up without re-dialing.
-func (cp *ClientPool) fetchServiceAccountToken(context.Context) (string, error) {
-	path := cp.serviceAccountTokenPath()
+func readServiceAccountToken(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("failed to read service account token file %q: %w", path, err)
@@ -321,8 +327,12 @@ func (cp *ClientPool) fetchServiceAccountToken(context.Context) (string, error) 
 }
 
 func (cp *ClientPool) fetchClientUsingServiceAccountToken(spec v1alpha1.ConnectionSpec, caCert []byte) (clientAuth, error) {
+	path, err := cp.serviceAccountTokenPath(spec.HostPort)
+	if err != nil {
+		return clientAuth{}, err
+	}
 	// Fail at creation when the file is missing. The callback reads it again per RPC.
-	if _, err := cp.fetchServiceAccountToken(context.Background()); err != nil {
+	if _, err := readServiceAccountToken(path); err != nil {
 		return clientAuth{}, err
 	}
 
@@ -334,7 +344,9 @@ func (cp *ClientPool) fetchClientUsingServiceAccountToken(spec v1alpha1.Connecti
 	}
 	tlsCfg.RootCAs = rootCAs
 
-	credentials := sdkclient.NewAPIKeyDynamicCredentials(cp.fetchServiceAccountToken)
+	credentials := sdkclient.NewAPIKeyDynamicCredentials(func(context.Context) (string, error) {
+		return readServiceAccountToken(path)
+	})
 	return clientAuth{
 		mode:        v1alpha1.AuthModeServiceAccountToken,
 		tls:         tlsCfg,

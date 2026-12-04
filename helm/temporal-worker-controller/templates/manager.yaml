@@ -1,3 +1,7 @@
+{{- $connection := .Values.connection | default dict -}}
+{{- $connectionToken := $connection.serviceAccountToken | default dict -}}
+{{- $connectionTokenMountPath := $connectionToken.mountPath | default "/var/run/secrets/temporal.io/serviceaccount" -}}
+{{- $connectionTokenEndpoints := $connectionToken.endpoints | default list -}}
 {{- if .Values.namespace.create -}}
 apiVersion: v1
 kind: Namespace
@@ -120,8 +124,16 @@ spec:
         {{- end }}
         {{- end }}
         - "--health-probe-bind-address=:8081"
-        {{- if .Values.serviceAccountToken.audience }}
-        - "--service-account-token-path={{ .Values.serviceAccountToken.mountPath | default "/var/run/secrets/temporal.io/serviceaccount" }}/token"
+        {{- if $connectionToken.audience }}
+        - {{ printf "--service-account-token-path=%s/token" $connectionTokenMountPath | quote }}
+        {{- end }}
+        {{- $configuredEndpoints := dict }}
+        {{- range $index, $endpoint := $connectionTokenEndpoints }}
+        {{- if hasKey $configuredEndpoints $endpoint.hostPort }}
+        {{- fail (printf "duplicate connection.serviceAccountToken.endpoints hostPort %q" $endpoint.hostPort) }}
+        {{- end }}
+        {{- $_ := set $configuredEndpoints $endpoint.hostPort true }}
+        - {{ printf "--service-account-token-path-for-host=%s=%s/token-%d" $endpoint.hostPort $connectionTokenMountPath $index | quote }}
         {{- end }}
         ports:
           - containerPort: {{ .Values.webhook.port }}
@@ -136,9 +148,9 @@ spec:
           - mountPath: {{ .Values.webhook.certDir }}
             name: cert
             readOnly: true
-          {{- if .Values.serviceAccountToken.audience }}
+          {{- if or $connectionToken.audience $connectionTokenEndpoints }}
           - name: temporal-sa-token
-            mountPath: {{ .Values.serviceAccountToken.mountPath | default "/var/run/secrets/temporal.io/serviceaccount" }}
+            mountPath: {{ $connectionTokenMountPath | quote }}
             readOnly: true
           {{- end }}
         {{- with .Values.extraVolumeMounts }}
@@ -209,14 +221,22 @@ spec:
           secret:
             defaultMode: 420
             secretName: {{ .Values.webhook.certSecretName }}
-        {{- if .Values.serviceAccountToken.audience }}
+        {{- if or $connectionToken.audience $connectionTokenEndpoints }}
         - name: temporal-sa-token
           projected:
             sources:
+              {{- if $connectionToken.audience }}
               - serviceAccountToken:
-                  audience: {{ .Values.serviceAccountToken.audience | quote }}
-                  expirationSeconds: {{ .Values.serviceAccountToken.expirationSeconds }}
+                  audience: {{ $connectionToken.audience | quote }}
+                  expirationSeconds: {{ $connectionToken.expirationSeconds }}
                   path: token
+              {{- end }}
+              {{- range $index, $endpoint := $connectionTokenEndpoints }}
+              - serviceAccountToken:
+                  audience: {{ $endpoint.audience | quote }}
+                  expirationSeconds: {{ $connectionToken.expirationSeconds }}
+                  path: token-{{ $index }}
+              {{- end }}
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

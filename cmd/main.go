@@ -7,8 +7,10 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	internalcontroller "github.com/temporalio/temporal-worker-controller/internal/controller"
@@ -50,6 +52,7 @@ func main() {
 	var webhookKeyName string
 	wrtHPAMatchLabelsStripTemporalPrefix := config.GetWRTHPAMatchLabelsStripTemporalPrefix()
 	var serviceAccountTokenPath string
+	serviceAccountTokenPathsByHost := make(map[string]string)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -72,10 +75,23 @@ func main() {
 		wrtHPAMatchLabelsStripTemporalPrefix,
 		"Remove the temporal_ prefix from auto-injected WorkerResourceTemplate HPA external metric matchLabels.",
 	)
-	flag.StringVar(&serviceAccountTokenPath, "service-account-token-path", controller.DefaultServiceAccountTokenPath,
-		"File re-read on each RPC when a Connection uses spec.serviceAccountToken. "+
-			"Defaults to the pod's projected ServiceAccount token. Mount a token with the Temporal audience "+
-			"and set this flag when that default audience is not accepted.")
+	flag.StringVar(&serviceAccountTokenPath, "service-account-token-path", "",
+		"Shared controller token file for endpoints without a specific file. "+
+			"If neither token flag is set, uses the controller pod's Kubernetes API token.")
+	flag.Func("service-account-token-path-for-host",
+		"Controller token file for an exact spec.hostPort value, in hostPort=path format. Repeat for each endpoint.",
+		func(value string) error {
+			hostPort, path, ok := strings.Cut(value, "=")
+			if !ok || hostPort == "" || strings.ContainsAny(hostPort, " \t\r\n") || strings.TrimSpace(path) == "" {
+				return fmt.Errorf("expected hostPort=path")
+			}
+			if _, exists := serviceAccountTokenPathsByHost[hostPort]; exists {
+				return fmt.Errorf("token file already configured for %q", hostPort)
+			}
+			serviceAccountTokenPathsByHost[hostPort] = path
+			return nil
+		},
+	)
 	opts := zap.Options{
 		Development: true,
 	}
@@ -174,6 +190,7 @@ func main() {
 		controller.WithDisableClusterConnections(namespaceScoped),
 		controller.WithWRTHPAMatchLabelsStripTemporalPrefix(wrtHPAMatchLabelsStripTemporalPrefix),
 		controller.WithServiceAccountTokenPath(serviceAccountTokenPath),
+		controller.WithServiceAccountTokenPathsByHost(serviceAccountTokenPathsByHost),
 		controller.WithWRTAllowedKinds(temporaliov1alpha1.AllowedKindsFromEnv()),
 	)
 	if err != nil {

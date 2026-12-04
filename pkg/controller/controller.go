@@ -46,6 +46,7 @@ var (
 	WithDisableRecoverPanic                        = config.WithDisableRecoverPanic
 	WithDisableClusterConnections                  = config.WithDisableClusterConnections
 	WithServiceAccountTokenPath                    = config.WithServiceAccountTokenPath
+	WithServiceAccountTokenPathsByHost             = config.WithServiceAccountTokenPathsByHost
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 	WithControllerIdentity                         = config.WithControllerIdentity
@@ -74,6 +75,7 @@ func New(mgr ctrl.Manager, opts ...Option) (*Controller, error) {
 	}
 	pool := clientpool.New(cfg.PoolLogger, mgr.GetClient(), cfg.CustomClientOptions)
 	pool.ServiceAccountTokenPath = cfg.ServiceAccountTokenPath
+	pool.ServiceAccountTokenPathsByHost = cfg.ServiceAccountTokenPathsByHost
 	if cfg.CreateClient != nil {
 		pool.CreateClientFn = cfg.CreateClient
 	}

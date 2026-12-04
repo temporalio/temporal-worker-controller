@@ -52,6 +52,53 @@
       },
       "type": "object"
     },
+    "connection": {
+      "description": "Settings for the controller's connections to Temporal.",
+      "properties": {
+        "serviceAccountToken": {
+          "description": "Projects a token for the controller to use with Connection and ClusterConnection\nresources whose spec.serviceAccountToken is set. This is for self-hosted Temporal\nservers that validate Kubernetes ServiceAccount tokens with a ClaimMapper.",
+          "properties": {
+            "audience": {
+              "description": "Audience for the shared token. With neither an audience nor endpoints set,\nthe controller uses its pod's default Kubernetes API token.",
+              "type": "string"
+            },
+            "endpoints": {
+              "description": "Each endpoint token has a hostPort matching spec.hostPort and its own audience.",
+              "items": {
+                "properties": {
+                  "audience": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "hostPort": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "hostPort",
+                  "audience"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "expirationSeconds": {
+              "description": "Requested lifetime for all projected tokens in seconds.\nKubernetes may issue a shorter token.",
+              "maximum": 31536000,
+              "minimum": 600,
+              "type": "integer"
+            },
+            "mountPath": {
+              "description": "Directory where the chart mounts the shared and endpoint-specific token files.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "containerSecurityContext": {
       "description": "containerSecurityContext overrides the default container-level securityContext for both\nthe manager and kube-rbac-proxy containers when set. If empty (default), the chart uses\nthe legacy behavior (allowPrivilegeEscalation: false + capabilities.drop: ALL).\nExample for restricted Pod Security Standards / Kyverno compliance:\n  containerSecurityContext:\n    allowPrivilegeEscalation: false\n    readOnlyRootFilesystem: true\n    runAsGroup: 65532\n    seccompProfile:\n      type: RuntimeDefault\n    capabilities:\n      drop:\n        - \"ALL\"",
       "type": "object"
@@ -357,26 +404,6 @@
             "string",
             "null"
           ]
-        }
-      },
-      "type": "object"
-    },
-    "serviceAccountToken": {
-      "description": "serviceAccountToken projects a ServiceAccount token into the manager for\nConnection spec.serviceAccountToken. Leave audience empty to keep the pod's\ndefault token at /var/run/secrets/kubernetes.io/serviceaccount/token.\nSet audience to the value Temporal's JWT ClaimMapper expects, and use that\nsame audience on the Connection.",
-      "properties": {
-        "audience": {
-          "description": "Empty disables the extra projected volume and the --service-account-token-path arg.",
-          "type": "string"
-        },
-        "expirationSeconds": {
-          "description": "Requested token lifetime in seconds. Kubernetes may issue a shorter token.",
-          "maximum": 31536000,
-          "minimum": 600,
-          "type": "integer"
-        },
-        "mountPath": {
-          "description": "Directory mounted into the manager. The token file inside it is named token.\nUsed only when audience is set.",
-          "type": "string"
         }
       },
       "type": "object"

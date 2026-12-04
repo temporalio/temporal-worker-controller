@@ -61,22 +61,23 @@ serviceAccount:
   # If not set and create is true, a name is generated.
   name:
 
-# serviceAccountToken projects a ServiceAccount token into the manager for
-# Connection spec.serviceAccountToken. Leave audience empty to keep the pod's
-# default token at /var/run/secrets/kubernetes.io/serviceaccount/token.
-# Set audience to the value Temporal's JWT ClaimMapper expects, and use that
-# same audience on the Connection.
-# 
-# NOTE: This is only used for self-hosted Temporal servers that validate Kubernetes
-# service account tokens using a ClaimMapper
-serviceAccountToken:
-  # Empty disables the extra projected volume and the --service-account-token-path arg.
-  audience: ""
-  # Requested token lifetime in seconds. Kubernetes may issue a shorter token.
-  expirationSeconds: 3600 # @schema minimum:600; maximum:31536000
-  # Directory mounted into the controller pod. The token file inside it is named token.
-  # Used only when audience is set.
-  mountPath: /var/run/secrets/temporal.io/serviceaccount
+# Settings for the controller's connections to Temporal.
+connection:
+  # Projects a token for the controller to use with Connection and ClusterConnection
+  # resources whose spec.serviceAccountToken is set. This is for self-hosted Temporal
+  # servers that validate Kubernetes ServiceAccount tokens with a ClaimMapper.
+  serviceAccountToken:
+    # Audience for the shared token. With neither an audience nor endpoints set,
+    # the controller uses its pod's default Kubernetes API token.
+    audience: ""
+    # Requested lifetime for all projected tokens in seconds.
+    # Kubernetes may issue a shorter token.
+    expirationSeconds: 3600 # @schema minimum:600; maximum:31536000
+    # Directory where the chart mounts the shared and endpoint-specific token files.
+    mountPath: /var/run/secrets/temporal.io/serviceaccount
+    # Each endpoint token has a hostPort matching spec.hostPort and its own audience.
+    # @schema items.type:object; items.required:[hostPort,audience]; items.properties.hostPort.type:string; items.properties.hostPort.minLength:1; items.properties.audience.type:string; items.properties.audience.minLength:1
+    endpoints: []
 
 # For common cases that do not require escalating privileges it is recommended to ensure that
 # all your Pods/Containers are restrictive.

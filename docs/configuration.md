@@ -323,7 +323,7 @@ echo -n "your-api-key-token-here" | base64
 
 **Using a Kubernetes ServiceAccount token:**
 
-For self-hosted Temporal that validates Kubernetes ServiceAccount JWTs with a ClaimMapper. 
+This mode is for self-hosted Temporal that validates Kubernetes ServiceAccount JWTs with a ClaimMapper.
 
 > [!IMPORTANT]
 > Temporal Cloud does not accept these tokens.
@@ -365,24 +365,33 @@ creds := client.NewAPIKeyDynamicCredentials(func(ctx context.Context) (string, e
 })
 ```
 
-The controller uses its own pod token, not the worker token. By default that file is `/var/run/secrets/kubernetes.io/serviceaccount/token`, whose audience is the Kubernetes API server. When Temporal expects a different audience, project a token onto the controller and pass `--service-account-token-path`. 
+The controller authenticates with its own pod token. By default, it reads `/var/run/secrets/kubernetes.io/serviceaccount/token`, which is issued for the Kubernetes API server. When Temporal expects a different audience, project a token onto the controller and pass `--service-account-token-path`.
 
 > [!NOTE]
-> The Helm chart does this when `serviceAccountToken.audience` is set in the `values.yaml` file:
+> The Helm chart projects the token and sets the flag when you configure `connection.serviceAccountToken.audience` in `values.yaml`.
 >
 > ```yaml
-> serviceAccountToken:
->  audience: temporal
->  expirationSeconds: 3600
+> connection:
+>   serviceAccountToken:
+>     audience: temporal
+>     expirationSeconds: 3600
 > ```
 
+When Temporal endpoints require distinct audiences, configure a token for each endpoint. The chart projects those tokens into the controller pod and registers each file with `--service-account-token-path-for-host`.
+
 ```yaml
-serviceAccountToken:
-  audience: temporal
-  expirationSeconds: 3600
+connection:
+  serviceAccountToken:
+    endpoints:
+      - hostPort: temporal-east.example.com:7233
+        audience: temporal-east
+      - hostPort: temporal-west.example.com:7233
+        audience: temporal-west
 ```
 
-The controller re-reads that file on every RPC, so rotation does not require a reconnect. A multi-cluster Temporal deployment must trust each cluster's OIDC issuer. An external process can also keep a JWT file fresh at `--service-account-token-path` (for example an AWS STS or Entra token); worker pods still receive a Kubernetes ServiceAccount token, not that file.
+For a controller deployed without Helm, mount a file for each endpoint and repeat the flag (for example, `--service-account-token-path-for-host=temporal-east.example.com:7233=/tokens/east`). Each key must match the resource's `spec.hostPort` exactly, including any gRPC resolver prefix. If endpoint-specific files are configured, an unlisted endpoint needs an explicit shared token file from `--service-account-token-path` or the Helm `audience` setting. The audience in each `Connection` or `ClusterConnection` controls the token projected into its worker pods.
+
+The controller re-reads the selected file on every RPC, so rotation does not require a reconnect. The Temporal server must trust the OIDC issuer of each Kubernetes cluster that supplies tokens. An external process can also refresh the controller's JWT files.
 
 **Using Custom Authentication:**
 

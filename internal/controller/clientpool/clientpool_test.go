@@ -524,19 +524,16 @@ func TestFetchAPIKey_CredentialClosureReadsLiveSecret(t *testing.T) {
 	assert.Equal(t, "rotated-key", token)
 }
 
-func TestFetchServiceAccountToken_ReadsAndRotatesFile(t *testing.T) {
+func TestReadServiceAccountToken_Rotation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(path, []byte(" first-token \n"), 0o600))
 
-	cp := newTestPool()
-	cp.ServiceAccountTokenPath = path
-
-	token, err := cp.fetchServiceAccountToken(context.Background())
+	token, err := readServiceAccountToken(path)
 	require.NoError(t, err)
 	assert.Equal(t, "first-token", token)
 
 	require.NoError(t, os.WriteFile(path, []byte("second-token"), 0o600))
-	token, err = cp.fetchServiceAccountToken(context.Background())
+	token, err = readServiceAccountToken(path)
 	require.NoError(t, err)
 	assert.Equal(t, "second-token", token)
 }
@@ -553,10 +550,49 @@ func TestFetchServiceAccountToken_MissingOrEmptyFile(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "empty")
 	require.NoError(t, os.WriteFile(path, []byte(" \n"), 0o600))
-	cp.ServiceAccountTokenPath = path
-	_, err = cp.fetchServiceAccountToken(context.Background())
+	_, err = readServiceAccountToken(path)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "empty")
+}
+
+func TestServiceAccountTokenPathForEndpoint(t *testing.T) {
+	cp := newTestPool()
+	const east = "east.example.com:7233"
+	const west = "dns:///west.example.com:7233"
+	const other = "other.example.com:7233"
+	path, err := cp.serviceAccountTokenPath(east)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultServiceAccountTokenPath, path)
+
+	dir := t.TempDir()
+	eastPath := filepath.Join(dir, "east")
+	westPath := filepath.Join(dir, "west")
+	sharedPath := filepath.Join(dir, "shared")
+	require.NoError(t, os.WriteFile(eastPath, []byte("east-token"), 0o600))
+	require.NoError(t, os.WriteFile(westPath, []byte("west-token"), 0o600))
+	require.NoError(t, os.WriteFile(sharedPath, []byte("shared-token"), 0o600))
+	cp.ServiceAccountTokenPathsByHost = map[string]string{east: eastPath, west: westPath}
+
+	_, err = cp.serviceAccountTokenPath(other)
+	require.ErrorContains(t, err, other)
+	cp.ServiceAccountTokenPath = sharedPath
+
+	for _, test := range []struct{ hostPort, token string }{
+		{east, "east-token"},
+		{west, "west-token"},
+		{other, "shared-token"},
+	} {
+		path, err := cp.serviceAccountTokenPath(test.hostPort)
+		require.NoError(t, err)
+		token, err := readServiceAccountToken(path)
+		require.NoError(t, err)
+		assert.Equal(t, test.token, token)
+	}
+
+	require.NoError(t, os.Remove(eastPath))
+	_, err = cp.fetchClientUsingServiceAccountToken(temporaliov1alpha1.ConnectionSpec{HostPort: east}, nil)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, eastPath)
 }
 
 func TestFetchServiceAccountToken_SetsCredentialsAndTLS(t *testing.T) {
