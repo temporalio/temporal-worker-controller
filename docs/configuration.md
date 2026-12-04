@@ -323,7 +323,12 @@ echo -n "your-api-key-token-here" | base64
 
 **Using a Kubernetes ServiceAccount token:**
 
-For self-hosted Temporal that validates Kubernetes ServiceAccount JWTs with a ClaimMapper. Temporal Cloud does not accept these tokens. There is no `authMode` field: setting `serviceAccountToken` selects this mode, the same way `apiKeySecretRef` selects API key auth.
+For self-hosted Temporal that validates Kubernetes ServiceAccount JWTs with a ClaimMapper. 
+
+> [!IMPORTANT]
+> Temporal Cloud does not accept these tokens.
+
+Setting `spec.serviceAccountToken` selects this mode, the same way `apiKeySecretRef` selects API key auth.
 
 ```yaml
 apiVersion: temporal.io/v1alpha1
