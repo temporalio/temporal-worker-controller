@@ -66,6 +66,9 @@ serviceAccount:
 # default token at /var/run/secrets/kubernetes.io/serviceaccount/token.
 # Set audience to the value Temporal's JWT ClaimMapper expects, and use that
 # same audience on the Connection.
+# 
+# NOTE: This is only used for self-hosted Temporal servers that validate Kubernetes
+# service account tokens using a ClaimMapper
 serviceAccountToken:
   # Empty disables the extra projected volume and the --service-account-token-path arg.
   audience: ""
