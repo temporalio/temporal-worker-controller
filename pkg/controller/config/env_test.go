@@ -5,6 +5,7 @@
 package config_test
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -28,6 +29,29 @@ func TestGetWRTHPAMatchLabelsStripTemporalPrefix(t *testing.T) {
 			t.Setenv(config.WRTHPAMatchLabelsStripTemporalPrefixEnvKey, tc.value)
 			if got := config.GetWRTHPAMatchLabelsStripTemporalPrefix(); got != tc.want {
 				t.Fatalf("GetWRTHPAMatchLabelsStripTemporalPrefix() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigFromEnvWRTAllowedKinds(t *testing.T) {
+	tests := map[string]struct {
+		value string
+		want  []string
+	}{
+		"empty rejects all kinds":        {"", nil},
+		"single kind":                    {"HorizontalPodAutoscaler", []string{"HorizontalPodAutoscaler"}},
+		"comma-separated kinds":          {"HorizontalPodAutoscaler,PodDisruptionBudget", []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"}},
+		"surrounding spaces are trimmed": {" PodDisruptionBudget , HorizontalPodAutoscaler ", []string{"PodDisruptionBudget", "HorizontalPodAutoscaler"}},
+		"empty entries are dropped":      {",,PodDisruptionBudget,,", []string{"PodDisruptionBudget"}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ALLOWED_KINDS", tc.value)
+			got := config.ConfigFromEnv().WRTAllowedKinds
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ConfigFromEnv().WRTAllowedKinds = %v, want %v", got, tc.want)
 			}
 		})
 	}

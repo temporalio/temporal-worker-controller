@@ -71,17 +71,30 @@ func ComputeWorkerResourceTemplateName(wdName, wrtName, buildID string) string {
 // WorkerResourceTemplate and versioned Deployment.
 //
 // Processing order:
+//  0. Replay the admission webhook's pure spec validation (allowed kinds + structural
+//     checks) — rejected specs fail here, before any rendering or apply. This covers
+//     deployments without the admission webhook, where an out-of-allow-list WRT can
+//     exist on the cluster; it is surfaced as an applyError exactly like a render failure.
 //  1. Unmarshal spec.template into an Unstructured
 //  2. Substitute per-version metric tokens in string values
 //  3. Auto-inject scaleTargetRef, matchLabels, and KEDA temporal trigger metadata
 //  4. Set metadata (name, namespace, labels, owner reference)
+//
+// An empty allowedKinds list rejects every kind (deny-all), mirroring the webhook's
+// fail-closed semantics.
 func RenderWorkerResourceTemplate(
 	wrt *temporaliov1alpha1.WorkerResourceTemplate,
 	deployment *appsv1.Deployment,
 	buildID string,
 	temporalNamespace string,
 	stripTemporalMetricLabelPrefix bool,
+	allowedKinds []string,
 ) (*unstructured.Unstructured, error) {
+	// Step 0: replay the webhook's pure spec validation before rendering anything.
+	if err := temporaliov1alpha1.ValidateWorkerResourceTemplateSpecForApply(wrt.Spec, allowedKinds); err != nil {
+		return nil, fmt.Errorf("spec validation failed: %w", err)
+	}
+
 	// Step 1: unmarshal the raw template directly into an Unstructured object.
 	obj := &unstructured.Unstructured{}
 	if err := json.Unmarshal(wrt.Spec.Template.Raw, &obj.Object); err != nil {
@@ -96,8 +109,9 @@ func RenderWorkerResourceTemplate(
 
 	selectorLabels := ComputeSelectorLabels(wdName, buildID)
 
-	// Labels the controller appends to every metrics[*].external.metric.selector.matchLabels
-	// that is present in the template. These identify the exact per-version Prometheus series.
+	// Labels the controller appends to every metrics[*] selector matchLabels that is
+	// present in the template (HPA: external.metric.selector.matchLabels; WPA:
+	// external.metricSelector.matchLabels). These identify the exact per-version Prometheus series.
 	// Ordering is not a concern: matchLabels is a map; encoding/json serialises map keys in
 	// sorted order, so ComputeRenderedObjectHash is deterministic regardless of insertion order.
 	metricSelectorLabels := map[string]string{
@@ -200,10 +214,13 @@ func substituteMetricTemplateString(s string, vars map[string]string) string {
 //   - spec.selector.matchLabels: injected ONLY at this exact path when {} (empty).
 //     Opt-in sentinel: absent = no injection; {} = inject pod selector labels.
 //
-//   - spec.metrics[*].external.metric.selector.matchLabels: temporal metric labels
+//   - spec.metrics[*].external.metric.selector.matchLabels (HPA) and
+//     spec.metrics[*].external.metricSelector.matchLabels (Watermark Pod Autoscaler,
+//     datadoghq.com/v1alpha1): temporal metric labels
 //     (temporal_worker_deployment_name, build_id, temporal_namespace) are merged in whenever
 //     matchLabels is present (including {}). User labels like task_type coexist.
-//     If matchLabels is absent, no injection occurs for that metric entry.
+//     If matchLabels is absent, no injection occurs for that metric entry. Both shapes
+//     may coexist in the same metrics list.
 //
 //   - spec.triggers[*].metadata (KEDA ScaledObject): for triggers of type "temporal",
 //     workerDeploymentName, workerDeploymentBuildId, and namespace are set whenever
@@ -252,41 +269,60 @@ func stripMetricLabelPrefix(labels map[string]string, prefix string) map[string]
 	return stripped
 }
 
-// appendMetricsMatchLabelSelector appends temporal metric labels to the metrics[*].external.metric.selector.matchLabels
-// map, preserving user labels.
+// appendMetricsMatchLabelSelector appends temporal metric labels to the matchLabels map
+// of every metrics entry, preserving user labels. Two autoscaler shapes are supported,
+// and both may coexist in the same metrics list:
+//
+//   - HPA (autoscaling/v2): metrics[*].external.metric.selector.matchLabels
+//   - Watermark Pod Autoscaler (datadoghq.com/v1alpha1):
+//     metrics[*].external.metricSelector.matchLabels
 func appendMetricsMatchLabelSelector(spec map[string]interface{}, metricSelectorLabels map[string]string) {
-	if metrics, ok := spec["metrics"].([]interface{}); ok {
-		for _, m := range metrics {
-			entry, ok := m.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			ext, ok := entry["external"].(map[string]interface{})
-			if !ok {
-				continue
-			}
-			metricSpec, ok := ext["metric"].(map[string]interface{})
-			if !ok {
-				continue
-			}
-			sel, ok := metricSpec["selector"].(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if _, exists := sel["matchLabels"]; !exists {
-				continue
-			}
-			// matchLabels is present: merge-inject temporal labels, preserving user labels.
-			existing, _, _ := unstructured.NestedStringMap(sel, "matchLabels")
-			if existing == nil {
-				existing = make(map[string]string)
-			}
-			for k, v := range metricSelectorLabels {
-				existing[k] = v
-			}
-			_ = unstructured.SetNestedStringMap(sel, existing, "matchLabels")
+	metrics, ok := spec["metrics"].([]interface{})
+	if !ok {
+		return
+	}
+	for _, m := range metrics {
+		if entry, ok := m.(map[string]interface{}); ok {
+			appendMetricEntryMatchLabels(entry, metricSelectorLabels)
 		}
 	}
+}
+
+// appendMetricEntryMatchLabels merges temporal metric labels into a single metrics entry
+// wherever that entry opts in (matchLabels key present, including the {} sentinel), via
+// either the HPA (external.metric.selector.matchLabels) or the Watermark Pod Autoscaler
+// (external.metricSelector.matchLabels) path. User labels are preserved on both paths.
+func appendMetricEntryMatchLabels(entry map[string]interface{}, metricSelectorLabels map[string]string) {
+	ext, ok := entry["external"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	// HPA shape: external.metric.selector.matchLabels.
+	if metricSpec, ok := ext["metric"].(map[string]interface{}); ok {
+		if sel, ok := metricSpec["selector"].(map[string]interface{}); ok {
+			mergeSelectorMatchLabels(sel, metricSelectorLabels)
+		}
+	}
+	// WPA shape: external.metricSelector.matchLabels.
+	if sel, ok := ext["metricSelector"].(map[string]interface{}); ok {
+		mergeSelectorMatchLabels(sel, metricSelectorLabels)
+	}
+}
+
+// mergeSelectorMatchLabels merge-injects temporal labels into sel.matchLabels whenever
+// the matchLabels key is present (including the {} opt-in sentinel), preserving user labels.
+func mergeSelectorMatchLabels(sel map[string]interface{}, metricSelectorLabels map[string]string) {
+	if _, exists := sel["matchLabels"]; !exists {
+		return
+	}
+	existing, _, _ := unstructured.NestedStringMap(sel, "matchLabels")
+	if existing == nil {
+		existing = make(map[string]string)
+	}
+	for k, v := range metricSelectorLabels {
+		existing[k] = v
+	}
+	_ = unstructured.SetNestedStringMap(sel, existing, "matchLabels")
 }
 
 // appendKEDATriggerMetadata walks spec.triggers[*] and, for any KEDA trigger

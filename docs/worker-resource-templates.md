@@ -13,7 +13,7 @@ This is also the recommended mechanism for metric-based or backlog-based autosca
 ## How it works
 
 1. You create a `WorkerResourceTemplate` that references a `WorkerDeployment` and contains the resource spec in `spec.template`.
-2. The validating webhook checks that you have permission to manage that resource type yourself (SubjectAccessReview), and that the resource kind is on the allowed list (see below).
+2. The validating webhook checks that you have permission to manage that resource type yourself (SubjectAccessReview), and that the resource kind is on the allowed list (see below). The controller also replays the allowed-kinds check on each reconcile, so an out-of-list kind is rejected before anything is applied even in deployments that do not run the webhook.
 3. On each reconcile loop, the controller renders one copy of `spec.template` per worker version with a running Deployment, injects fields (see below), and applies it via Server-Side Apply. If you set `spec.versionStatuses`, only versions with a listed status get a copy (see [Selecting versions by status](#selecting-versions-by-status)).
 4. Each per-version copy is deleted by the controller when its corresponding Kubernetes Deployment is deleted per the sunset policy, or when its version changes to a status that `spec.versionStatuses` does not list.
 5. `WorkerResourceTemplate.status.versions` is updated with the applied/failed status for each version.
@@ -30,6 +30,7 @@ The controller auto-injects the fields below when you set them to `{}` (empty ob
 | `spec.targetRef` | Only at this exact path | `{apiVersion: apps/v1, kind: Deployment, name: <versioned-deployment-name>}`                                                |
 | `spec.selector.matchLabels` | Only at this exact path | `{temporal.io/build-id: <buildID>, temporal.io/deployment-name: <wdName>}`                                                  |
 | `spec.metrics[*].external.metric.selector.matchLabels` | Each External metric entry where `matchLabels` is present | `{temporal_worker_deployment_name: <ns>_<wd-name>, temporal_worker_build_id: <buildID>, temporal_namespace: <temporal-ns>}` |
+| `spec.metrics[*].external.metricSelector.matchLabels` (WPA) | Each External metric entry where `matchLabels` is present | `{temporal_worker_deployment_name: <ns>_<wd-name>, temporal_worker_build_id: <buildID>, temporal_namespace: <temporal-ns>}` |
 
 `scaleTargetRef` injection is recursive and covers HPAs, WPAs, and other autoscaler CRDs.
 
@@ -38,6 +39,8 @@ The controller auto-injects the fields below when you set them to `{}` (empty ob
 `spec.selector.matchLabels` uses `{}` as the opt-in sentinel — absent means no injection; `{}` means inject pod selector labels.
 
 `spec.metrics[*].external.metric.selector.matchLabels` appends the three Temporal metric identity labels (`temporal_worker_deployment_name`, `temporal_worker_build_id`, `temporal_namespace`) to any External metric selector where the `matchLabels` key is present (including `{}`). User labels like `task_type: "Activity"` coexist — the controller merges its keys alongside whatever you provide. If `matchLabels` is absent on a metric entry, no injection occurs for that entry.
+
+The Watermark Pod Autoscaler (`datadoghq.com/v1alpha1`) uses the same External metric shape with one field-name difference: its label selector lives at `spec.metrics[*].external.metricSelector` instead of `external.metric.selector`. The same three labels are injected there with the same opt-in semantics.
 
 For metrics backends that use Temporal Server's native label names, set the Helm value `workerResourceTemplate.hpaMatchLabelsStripTemporalPrefix: true` (or run the controller with `--wrt-hpa-match-labels-strip-temporal-prefix`). The controller will inject `worker_deployment_name`, `worker_build_id`, and `namespace` instead.
 
@@ -159,7 +162,7 @@ Use `kubectl get <kind>` after a reconcile to see the created resources and thei
 
 ## Allowed resource kinds and RBAC
 
-`workerResourceTemplate.allowedResources` in Helm values serves two purposes at once: it defines which resource kinds the webhook will accept, and it drives the RBAC rules granted to the controller's `ClusterRole`. Only kinds listed here can be embedded in a `WorkerResourceTemplate`.
+`workerResourceTemplate.allowedResources` in Helm values serves two purposes at once: it defines which resource kinds the webhook will accept, and it drives the RBAC rules granted to the controller's `ClusterRole`. Only kinds listed here can be embedded in a `WorkerResourceTemplate`. The controller also enforces the same list at reconcile time, so the restriction holds even in deployments without the webhook.
 
 The default allows HPAs:
 
@@ -185,7 +188,7 @@ workerResourceTemplate:
 ```
 
 Each entry has three fields:
-- `kinds` — kind names the webhook accepts (case-insensitive)
+- `kinds` — kind names the webhook accepts (case-insensitive); the controller enforces the same list at reconcile time, before any resource is applied
 - `apiGroups` — API groups used to generate the controller's RBAC rules
 - `resources` — resource names used to generate the controller's RBAC rules
 

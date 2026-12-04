@@ -147,6 +147,7 @@ func (r *WorkerDeploymentReconciler) generatePlan(
 		RolloutStrategy:                      rolloutStrategy,
 		RollbackDetectionWindow:              w.Spec.Rollback.DetectionWindow(r.Config.DefaultRollbackDetectionWindow),
 		WRTHPAMatchLabelsStripTemporalPrefix: r.Config.WRTHPAMatchLabelsStripTemporalPrefix,
+		WRTAllowedKinds:                      r.Config.WRTAllowedKinds,
 	}
 
 	// Fetch all WorkerResourceTemplates that reference this TWD so that the planner
