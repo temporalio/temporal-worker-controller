@@ -5,6 +5,8 @@
 package v1alpha1
 
 import (
+	"time"
+
 	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -118,6 +120,10 @@ type WorkerDeploymentSpec struct {
 
 	// How to manage sunsetting drained versions.
 	SunsetStrategy SunsetStrategy `json:"sunset"`
+
+	// How to handle a return to a previously current version.
+	// +optional
+	Rollback *RollbackConfig `json:"rollback,omitempty"`
 
 	// WorkerOptions configures the worker's connection to Temporal.
 	WorkerOptions WorkerOptions `json:"workerOptions"`
@@ -601,6 +607,34 @@ type RolloutStrategy struct {
 	// +optional
 	// +kubebuilder:validation:MaxItems=20
 	Steps []RolloutStep `json:"steps,omitempty" protobuf:"bytes,3,rep,name=steps"`
+}
+
+// RollbackConfig describes desired configuration for rollback operations on the
+// WorkerDeployment. Rollback operations occur when the controller detects a new
+// target version that *previously* was the WorkerDeployment's current version.
+type RollbackConfig struct {
+	// DetectionWindowDuration is how recently a previously-current version must have stopped
+	// being current for a return to it to be treated as a rollback. A rollback routes all traffic
+	// to that version at once, without following the rollout steps or waiting for the gate.
+	// Set to 0s to disable rollback detection.
+	// Defaults to the controller-wide default rollback detection window, which is 1 hour unless the
+	// controller is configured otherwise. The default is applied by the controller rather than
+	// stored in the resource.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="detectionWindowDuration must not be negative"
+	DetectionWindowDuration *metav1.Duration `json:"detectionWindowDuration,omitempty"`
+}
+
+// DetectionWindow returns the effective rollback detection window: the configured window, or
+// else controllerDefault when it is set, or else the built-in default.
+func (c *RollbackConfig) DetectionWindow(controllerDefault *time.Duration) time.Duration {
+	if c != nil && c.DetectionWindowDuration != nil {
+		return c.DetectionWindowDuration.Duration
+	}
+	if controllerDefault != nil {
+		return *controllerDefault
+	}
+	return defaults.RollbackDetectionWindow
 }
 
 // SunsetStrategy defines strategy to apply when sunsetting k8s deployments of drained versions.

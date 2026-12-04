@@ -48,6 +48,7 @@ var (
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 	WithControllerIdentity                         = config.WithControllerIdentity
+	WithDefaultRollbackDetectionWindow             = config.WithDefaultRollbackDetectionWindow
 )
 
 // New returns a Controller wired with the given manager, or an

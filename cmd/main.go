@@ -49,6 +49,7 @@ func main() {
 	var webhookCertName string
 	var webhookKeyName string
 	wrtHPAMatchLabelsStripTemporalPrefix := config.GetWRTHPAMatchLabelsStripTemporalPrefix()
+	defaultRollbackDetectionWindow := os.Getenv(config.DefaultRollbackDetectionWindowEnvKey)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -70,6 +71,13 @@ func main() {
 		"wrt-hpa-match-labels-strip-temporal-prefix",
 		wrtHPAMatchLabelsStripTemporalPrefix,
 		"Remove the temporal_ prefix from auto-injected WorkerResourceTemplate HPA external metric matchLabels.",
+	)
+	flag.StringVar(
+		&defaultRollbackDetectionWindow,
+		"default-rollback-detection-window",
+		defaultRollbackDetectionWindow,
+		"Rollback detection window (e.g. 24h) for WorkerDeployments that don't set spec.rollback.detectionWindowDuration. "+
+			"Defaults to the "+config.DefaultRollbackDetectionWindowEnvKey+" environment variable; if both are empty, the built-in default of 1h is used.",
 	)
 	opts := zap.Options{
 		Development: true,
@@ -159,7 +167,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	c, err := controller.New(mgr,
+	controllerOpts := []controller.Option{
 		controller.WithControllerIdentity(identityPrefix, string(identityNamespace.UID)),
 		controller.WithLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 			AddSource:   false,
@@ -169,7 +177,18 @@ func main() {
 		controller.WithDisableClusterConnections(namespaceScoped),
 		controller.WithWRTHPAMatchLabelsStripTemporalPrefix(wrtHPAMatchLabelsStripTemporalPrefix),
 		controller.WithWRTAllowedKinds(temporaliov1alpha1.AllowedKindsFromEnv()),
-	)
+	}
+	rollbackWindow, err := config.ParseDefaultRollbackDetectionWindow(defaultRollbackDetectionWindow)
+	if err != nil {
+		setupLog.Error(err, "invalid default rollback detection window; set --default-rollback-detection-window or "+
+			config.DefaultRollbackDetectionWindowEnvKey+" to a non-negative Go duration such as 24h")
+		os.Exit(1)
+	}
+	if rollbackWindow != nil {
+		controllerOpts = append(controllerOpts, controller.WithDefaultRollbackDetectionWindow(*rollbackWindow))
+	}
+
+	c, err := controller.New(mgr, controllerOpts...)
 	if err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkerDeployment")
 		os.Exit(1)
@@ -197,7 +216,8 @@ func main() {
 		setupLog.Error(err, "unable to create webhook", "webhook", "WorkerResourceTemplate")
 		os.Exit(1)
 	}
-	if err := (&temporaliov1alpha1.WorkerDeployment{}).SetupWebhookWithManager(mgr); err != nil {
+	wdValidator := &temporaliov1alpha1.WorkerDeploymentValidator{DefaultRollbackDetectionWindow: rollbackWindow}
+	if err := wdValidator.SetupWebhookWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create webhook", "webhook", "WorkerDeployment")
 		os.Exit(1)
 	}

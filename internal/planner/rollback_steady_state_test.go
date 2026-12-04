@@ -23,7 +23,7 @@ func TestGetVersionConfigDiff_NoRollbackWhenTargetIsAlreadyCurrent(t *testing.T)
 		},
 		{
 			name:         "beyond rollback window",
-			currentSince: defaults.RollbackMaxVersionAge + 30*time.Minute,
+			currentSince: defaults.RollbackDetectionWindow + 30*time.Minute,
 		},
 	}
 
@@ -59,6 +59,7 @@ func TestGetVersionConfigDiff_NoRollbackWhenTargetIsAlreadyCurrent(t *testing.T)
 				},
 			}
 			config := &Config{
+				RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateProgressive,
 					Steps: []temporaliov1alpha1.RolloutStep{

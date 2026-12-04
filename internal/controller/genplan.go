@@ -145,6 +145,7 @@ func (r *WorkerDeploymentReconciler) generatePlan(
 	// Generate the plan using the planner package
 	plannerConfig := &planner.Config{
 		RolloutStrategy:                      rolloutStrategy,
+		RollbackDetectionWindow:              w.Spec.Rollback.DetectionWindow(r.Config.DefaultRollbackDetectionWindow),
 		WRTHPAMatchLabelsStripTemporalPrefix: r.Config.WRTHPAMatchLabelsStripTemporalPrefix,
 		WRTAllowedKinds:                      r.Config.WRTAllowedKinds,
 	}
