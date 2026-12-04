@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 
@@ -44,6 +45,7 @@ func main() {
 	var metricsAddr string
 	var enableLeaderElection bool
 	var probeAddr string
+	var webhookPort int
 	var watchNamespaces string
 	var webhookCertDir string
 	var webhookCertName string
@@ -58,6 +60,7 @@ func main() {
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
+	flag.IntVar(&webhookPort, "webhook-port", 9443, "The port the webhook server binds to (1-65535).")
 	flag.StringVar(&webhookCertDir, "webhook-cert-dir", "",
 		"Directory containing the webhook server's TLS certificate and key. "+
 			"If empty, controller-runtime's default (/tmp/k8s-webhook-server/serving-certs) is used.")
@@ -101,6 +104,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	webhookOptions, err := newWebhookOptions(webhookPort, webhookCertDir, webhookCertName, webhookKeyName)
+	if err != nil {
+		setupLog.Error(err, "invalid webhook port")
+		os.Exit(1)
+	}
+
 	managerOptions := ctrl.Options{
 		Scheme: scheme,
 		Cache:  cacheOptions,
@@ -123,13 +132,7 @@ func main() {
 		// LeaderElectionReleaseOnCancel: true,
 	}
 
-	if webhookCertDir != "" {
-		managerOptions.WebhookServer = webhook.NewServer(webhook.Options{
-			CertDir:  webhookCertDir,
-			CertName: webhookCertName,
-			KeyName:  webhookKeyName,
-		})
-	}
+	managerOptions.WebhookServer = webhook.NewServer(webhookOptions)
 
 	cfg := ctrl.GetConfigOrDie()
 	mgr, err := ctrl.NewManager(cfg, managerOptions)
@@ -217,4 +220,18 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+func newWebhookOptions(port int, certDir, certName, keyName string) (webhook.Options, error) {
+	if port < 1 || port > 65535 {
+		return webhook.Options{}, fmt.Errorf("webhook port must be between 1 and 65535, got %d", port)
+	}
+
+	options := webhook.Options{Port: port}
+	if certDir != "" {
+		options.CertDir = certDir
+		options.CertName = certName
+		options.KeyName = keyName
+	}
+	return options, nil
 }
