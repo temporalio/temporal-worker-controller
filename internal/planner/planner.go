@@ -178,7 +178,7 @@ func GeneratePlan(
 
 	// Add delete/scale operations based on version status
 	plan.DeleteDeployments = getDeleteDeployments(k8sState, status, spec, foundDeploymentInTemporal)
-	plan.ScaleDeployments = getScaleDeployments(l, k8sState, status, spec)
+	plan.ScaleDeployments = getScaleDeployments(l, k8sState, status, spec, wrts)
 	plan.ShouldCreateDeployment = shouldCreateDeployment(status, maxVersionsIneligibleForDeletion)
 	plan.UpdateDeployments = getUpdateDeployments(k8sState, status, spec, connection)
 
@@ -945,6 +945,7 @@ func getScaleDeployments(
 	k8sState *k8s.DeploymentState,
 	status *temporaliov1alpha1.WorkerDeploymentStatus,
 	spec *temporaliov1alpha1.WorkerDeploymentSpec,
+	wrts []temporaliov1alpha1.WorkerResourceTemplate,
 ) map[*corev1.ObjectReference]uint32 {
 	scaleDeployments := make(map[*corev1.ObjectReference]uint32)
 	wdDepSpec := spec.DeploymentSpec()
@@ -985,6 +986,13 @@ func getScaleDeployments(
 		}
 	}
 
+	// Check whether a WRT contains a scaler that brings a Draining version up from 0 replicas
+	// on its own, such as KEDA with minReplicaCount 0.
+	drainingScalesFromZero := slices.ContainsFunc(wrts, func(w temporaliov1alpha1.WorkerResourceTemplate) bool {
+		return w.Spec.SelectsVersionStatus(temporaliov1alpha1.VersionStatusDraining) &&
+			k8s.ScalesFromZero(w.Spec.Template.Raw)
+	})
+
 	// Scale other versions based on status
 	for _, version := range status.DeprecatedVersions {
 		if version.Deployment == nil {
@@ -1021,30 +1029,38 @@ func getScaleDeployments(
 			}
 		case temporaliov1alpha1.VersionStatusDraining:
 			// When drainingDeployment.replicas is set, keep the version at that count.
-			// This also repairs a draining version that was scaled to 0.
 			if replicas, ok := spec.DrainingReplicas(); ok {
 				if d.Spec.Replicas == nil || *d.Spec.Replicas != replicas {
 					scaleDeployments[version.Deployment] = uint32(replicas)
 				}
-			} else if d.Spec.Replicas != nil && *d.Spec.Replicas == 0 {
-				// A draining version with 0 replicas has no pollers, so it will never finish
-				// draining and will never be retired. We detect and repair this scenario
-				// here. Any other non-zero count still has pollers and will drain on its own.
-				replicas := int32(1)
-				// If the controller manages the replicas we set it to the spec's value. If a
-				// scaler manages them, we explicitly set it to 1 to unblock drainage.
-				if wdDepSpec.Replicas != nil {
-					replicas = *wdDepSpec.Replicas
-				}
-				// The spec's replicas may legitimately be 0, so we guard it.
-				if replicas != 0 {
-					l.Info("scaling draining version back up from 0 replicas",
-						"buildID", version.BuildID,
-						"deployment", version.Deployment.Name,
-						"replicas", replicas,
-					)
-					scaleDeployments[version.Deployment] = uint32(replicas)
-				}
+				continue
+			}
+
+			// At any non-zero count it still has pollers and drains on its own.
+			if d.Spec.Replicas == nil || *d.Spec.Replicas != 0 {
+				continue
+			}
+
+			// At 0 replicas, a draining version has no pollers and will get stuck unless
+			// something wakes it up. If a scale-to-zero scaler (e.g. KEDA) manages it, leave it alone.
+			if wdDepSpec.Replicas == nil && drainingScalesFromZero {
+				continue
+			}
+
+			// Otherwise scale it back up. If the controller manages the replicas, restore the
+			// spec's value. If a scaler manages them, set 1 so it can drain.
+			replicas := int32(1)
+			if wdDepSpec.Replicas != nil {
+				replicas = *wdDepSpec.Replicas
+			}
+			// The spec's replicas may legitimately be 0, so we guard it.
+			if replicas != 0 {
+				l.Info("scaling draining version back up from 0 replicas",
+					"buildID", version.BuildID,
+					"deployment", version.Deployment.Name,
+					"replicas", replicas,
+				)
+				scaleDeployments[version.Deployment] = uint32(replicas)
 			}
 		case temporaliov1alpha1.VersionStatusDrained:
 			if version.DrainedSince != nil && time.Since(version.DrainedSince.Time) > spec.SunsetStrategy.ScaledownDelay.Duration {
