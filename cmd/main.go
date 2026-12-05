@@ -215,6 +215,35 @@ func main() {
 		os.Exit(1)
 	}
 
+	podNamespace := os.Getenv("POD_NAMESPACE")
+	if podNamespace == "" {
+		setupLog.Error(nil, "POD_NAMESPACE environment variable must be set")
+		os.Exit(1)
+	}
+
+	if os.Getenv(config.IdentityEnvKey) == "" {
+		setupLog.Error(nil, "CONTROLLER_IDENTITY environment variable must be set")
+		os.Exit(1)
+	}
+
+	if os.Getenv(config.IdentitySuffixEnvKey) == "" {
+		var ns corev1.Namespace
+		if err := mgr.GetAPIReader().Get(context.Background(), types.NamespacedName{Name: podNamespace}, &ns); err != nil {
+			setupLog.Error(err, "unable to fetch namespace UID for controller identity suffix")
+			os.Exit(1)
+		}
+		if err := os.Setenv(config.IdentitySuffixEnvKey, string(ns.UID)); err != nil {
+			setupLog.Error(err, "unable to set controller identity suffix")
+			os.Exit(1)
+		}
+	}
+
+	saName := os.Getenv("SERVICE_ACCOUNT_NAME")
+	if saName == "" {
+		setupLog.Error(nil, "SERVICE_ACCOUNT_NAME environment variable must be set")
+		os.Exit(1)
+	}
+
 	setupLog.Info("starting manager")
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "problem running manager")
