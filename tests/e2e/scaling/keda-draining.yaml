@@ -1,0 +1,131 @@
+name: keda-draining
+description: |
+  A Draining version that KEDA (minReplicaCount 0) scaled to 0 stays at 0 while it is idle.
+  The controller leaves its replicas alone. Its pinned workflow's next task then wakes it
+  from 0 -> 1, the workflow completes, and the version drains.
+
+defaults:
+  kube:
+    namespace: e2e-scaling-keda
+
+tests:
+  - name: namespace
+    kube.apply: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: e2e-scaling-keda
+        labels:
+          worker-controller-e2e: "true"
+
+  - name: connection
+    kube.apply: manifests/connection.yaml
+
+  - name: keda-template
+    kube.apply: manifests/keda.yaml
+
+  - name: deploy-v1
+    kube.apply: manifests/worker-v1.yaml
+
+  - name: v1-is-current
+    kube.get: workerdeployments/worker
+    timeout: 3m
+    retry:
+      interval: 5s
+    require:
+      matches:
+        status:
+          targetVersion:
+            status: Current
+    var:
+      BUILD_ID:
+        from: $.status.targetVersion.buildID
+
+  - name: find-v1-deployment
+    exec: kubectl -n e2e-scaling-keda get deployments -l temporal.io/build-id=$$BUILD_ID -o 'jsonpath={.items[0].metadata.name}'
+    require:
+      exit-code: 0
+    var:
+      DEPLOYMENT:
+        from: stdout
+
+  # Runs on v1, the current version, and is pinned to it from its first workflow task on.
+  - name: start-pinned-workflow
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow start --type WaitForSignal --task-queue e2e-scaling-keda --workflow-id e2e-scaling-keda
+    require:
+      exit-code: 0
+
+  - name: workflow-pinned-to-v1
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow show --workflow-id e2e-scaling-keda
+    timeout: 2m
+    retry:
+      interval: 5s
+    require:
+      out:
+        contains: WorkflowTaskCompleted
+
+  - name: deploy-v2
+    kube.apply: manifests/worker-v2.yaml
+
+  - name: v1-is-draining
+    exec: kubectl -n e2e-scaling-keda get workerdeployment worker -o 'jsonpath={.status.deprecatedVersions[?(@.buildID=="$$BUILD_ID")].status}'
+    timeout: 3m
+    retry:
+      interval: 5s
+    require:
+      out:
+        contains: Draining
+
+  - name: v1-at-zero
+    kube.get: deployments/$$DEPLOYMENT
+    timeout: 3m
+    retry:
+      interval: 5s
+    require:
+      matches:
+        spec:
+          replicas: 0
+    var:
+      GENERATION:
+        from: $.metadata.generation
+
+  # The regression check. Every write to spec.replicas raises the generation, so a controller that
+  # scales the Draining version back to 1 (and KEDA back to 0) fails this even if replicas reads 0.
+  - name: v1-stays-at-zero
+    wait:
+      before: 90s
+    exec: kubectl -n e2e-scaling-keda get deployment $$DEPLOYMENT -o 'jsonpath=generation={.metadata.generation},replicas={.spec.replicas}'
+    require:
+      out:
+        contains: generation=$$GENERATION,replicas=0
+
+  - name: release-workflow
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow signal --workflow-id e2e-scaling-keda --name release
+    require:
+      exit-code: 0
+
+  - name: keda-wakes-v1
+    kube.get: deployments/$$DEPLOYMENT
+    timeout: 2m
+    retry:
+      interval: 5s
+    require:
+      matches:
+        status:
+          readyReplicas: 1
+
+  - name: workflow-completes
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow result --workflow-id e2e-scaling-keda
+    timeout: 2m
+    require:
+      out:
+        contains: released
+
+  - name: v1-is-drained
+    exec: kubectl -n e2e-scaling-keda get workerdeployment worker -o 'jsonpath={.status.deprecatedVersions[?(@.buildID=="$$BUILD_ID")].status}'
+    timeout: 3m
+    retry:
+      interval: 5s
+    require:
+      out:
+        contains: Drained

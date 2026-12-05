@@ -916,6 +916,7 @@ func TestGetScaleDeployments(t *testing.T) {
 		status   *temporaliov1alpha1.WorkerDeploymentStatus
 		spec     *temporaliov1alpha1.WorkerDeploymentSpec
 		state    *temporal.TemporalWorkerState
+		wrts     []temporaliov1alpha1.WorkerResourceTemplate
 		// map of build id to scaled replicas
 		expectScales map[string]uint32
 	}{
@@ -1041,6 +1042,69 @@ func TestGetScaleDeployments(t *testing.T) {
 			},
 			spec:         &temporaliov1alpha1.WorkerDeploymentSpec{}, // scaler managed
 			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name:     "draining version at 0 replicas is left at 0 when KEDA scales from 0",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(0)),
+			},
+			expectScales: map[string]uint32{},
+		},
+		{
+			name:     "draining version at 0 replicas is left at 0 when KEDA leaves minReplicaCount unset",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", nil),
+			},
+			expectScales: map[string]uint32{},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to 1 when KEDA keeps a minimum of 1",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(1)),
+			},
+			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to 1 when an HPA manages replicas",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestWRT("hpa", "test-worker"),
+			},
+			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to 1 when KEDA does not select Draining",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{withVersionStatuses(
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(0)),
+				temporaliov1alpha1.VersionStatusCurrent, temporaliov1alpha1.VersionStatusRamping,
+			)},
+			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to spec.replicas when the controller manages replicas",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
+				Replicas: int32Ptr(2),
+			},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(0)),
+			},
+			expectScales: map[string]uint32{"test-old": 2},
 		},
 		{
 			name: "draining version with pollers is left untouched",
@@ -1428,7 +1492,7 @@ func TestGetScaleDeployments(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			scales := getScaleDeployments(logr.Discard(), tc.k8sState, tc.status, tc.spec)
+			scales := getScaleDeployments(logr.Discard(), tc.k8sState, tc.status, tc.spec, tc.wrts)
 			assert.Equal(t, len(tc.expectScales), len(scales), "unexpected number of scales")
 			actualScaleDeploymentNames := make([]string, 0)
 			for deploymentRef, actualReplicas := range scales {
@@ -4130,6 +4194,56 @@ func createTestWRT(name, workerDeploymentRefName string) temporaliov1alpha1.Work
 	}
 }
 
+// createTestScaledObjectWRT returns a WRT whose template is a KEDA ScaledObject.
+func createTestScaledObjectWRT(name, workerDeploymentRefName string, minReplicaCount *int32) temporaliov1alpha1.WorkerResourceTemplate {
+	spec := map[string]interface{}{
+		"scaleTargetRef":  map[string]interface{}{}, // opt in to auto-injection
+		"maxReplicaCount": float64(10),
+	}
+	if minReplicaCount != nil {
+		spec["minReplicaCount"] = float64(*minReplicaCount)
+	}
+	raw, _ := json.Marshal(map[string]interface{}{
+		"apiVersion": "keda.sh/v1alpha1",
+		"kind":       "ScaledObject",
+		"spec":       spec,
+	})
+	wrt := createTestWRT(name, workerDeploymentRefName)
+	wrt.Spec.Template = runtime.RawExtension{Raw: raw}
+	return wrt
+}
+
+// drainingOldAtZeroState and drainingOldAtZeroStatus describe a Draining version "old" whose
+// Deployment is at 0 replicas, next to the Current version "new".
+func drainingOldAtZeroState() *k8s.DeploymentState {
+	return &k8s.DeploymentState{
+		Deployments: map[string]*appsv1.Deployment{
+			"old": createDeploymentWithDefaultConnectionSpecHash(0),
+		},
+	}
+}
+
+func drainingOldAtZeroStatus() *temporaliov1alpha1.WorkerDeploymentStatus {
+	return &temporaliov1alpha1.WorkerDeploymentStatus{
+		TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+			BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+				BuildID:    "new",
+				Status:     temporaliov1alpha1.VersionStatusCurrent,
+				Deployment: &corev1.ObjectReference{Name: "test-new"},
+			},
+		},
+		DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+			{
+				BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+					BuildID:    "old",
+					Status:     temporaliov1alpha1.VersionStatusDraining,
+					Deployment: &corev1.ObjectReference{Name: "test-old"},
+				},
+			},
+		},
+	}
+}
+
 // createDeploymentWithUID builds a Deployment with the given name and UID, with the default
 // connection spec hash annotation pre-set so it does not trigger an update during plan generation.
 func createDeploymentWithUID(name, uid string) *appsv1.Deployment {
@@ -5757,7 +5871,7 @@ func TestDrainedVersionRevivedWhenDrainingAgain(t *testing.T) {
 			}
 			scalesByName := func(k8sState *k8s.DeploymentState, status *temporaliov1alpha1.WorkerDeploymentStatus) map[string]uint32 {
 				out := map[string]uint32{}
-				for ref, replicas := range getScaleDeployments(logr.Discard(), k8sState, status, spec) {
+				for ref, replicas := range getScaleDeployments(logr.Discard(), k8sState, status, spec, nil) {
 					out[ref.Name] = replicas
 				}
 				return out
