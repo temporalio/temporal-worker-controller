@@ -74,6 +74,13 @@ $(GOTESTSUM): | $(LOCALBIN)
 GO_API_VER = $(shell go list -m -f '{{.Version}}' go.temporal.io/api \
 	|| (echo "failed to fetch version for go.temporal.io/api" >&2))
 
+# gdt v1.12.2. Its release tags version the library module, not the cmd/gdt module the CLI lives
+# in, so the CLI is pinned to the commit v1.12.2 tags.
+GDT_VERSION := v0.0.0-20260102174710-7a5df60ae94a
+GDT := $(LOCALBIN)/gdt-$(GDT_VERSION)
+$(GDT): | $(LOCALBIN)
+	$(call go-install-tool,$(GDT),github.com/gdt-dev/gdt/cmd/gdt,$(GDT_VERSION))
+
 ACTIONLINT_VER := v1.7.7
 ACTIONLINT := $(LOCALBIN)/actionlint-$(ACTIONLINT_VER)
 $(ACTIONLINT): | $(LOCALBIN)
@@ -231,6 +238,23 @@ test-unit: envtest ## Run unit tests and webhook integration tests (requires env
 test-integration: manifests generate envtest ## Run integration tests against local Temporal dev server.
 	@echo "Running integration tests..."
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" GOWORK=off go test -v -tags integration ./tests/integration/...
+
+E2E_CLUSTER ?= worker-controller-e2e
+E2E_KUBECONFIG ?= $(LOCALBIN)/e2e.kubeconfig
+E2E_SUITES ?= scaling
+
+.PHONY: test-e2e-env
+test-e2e-env: ## Setup the kind cluster the e2e suites run on.
+	E2E_CLUSTER=$(E2E_CLUSTER) E2E_KUBECONFIG=$(E2E_KUBECONFIG) tests/e2e/shared/env/setup.sh
+
+.PHONY: test-e2e
+test-e2e: $(GDT) ## Run the e2e suites on test-e2e-env's cluster.
+	KUBECONFIG=$(E2E_KUBECONFIG) tests/e2e/shared/env/reset.sh
+	KUBECONFIG=$(E2E_KUBECONFIG) $(GDT) run $(addprefix tests/e2e/,$(or $(SUITE),$(E2E_SUITES)))
+
+.PHONY: test-e2e-clean
+test-e2e-clean: ## Delete the GDT e2e kind cluster.
+	kind delete cluster --name $(E2E_CLUSTER)
 
 ##@ Build
 

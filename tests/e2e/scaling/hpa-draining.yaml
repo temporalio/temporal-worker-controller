@@ -1,0 +1,117 @@
+name: hpa-draining
+description: |
+  An HPA never scales a Deployment up from 0, so when a Draining version ends up at 0 the
+  controller scales it back to 1, or its pinned workflows could never finish. The scenario takes
+  v1 to 0 by hand, checks the controller brings it back, and lets the version drain.
+
+defaults:
+  kube:
+    namespace: e2e-scaling-hpa
+
+tests:
+  - name: namespace
+    kube.apply: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: e2e-scaling-hpa
+        labels:
+          worker-controller-e2e: "true"
+
+  - name: connection
+    kube.apply: manifests/connection.yaml
+
+  - name: hpa-template
+    kube.apply: manifests/hpa.yaml
+
+  - name: deploy-v1
+    kube.apply: manifests/worker-v1.yaml
+
+  - name: v1-is-current
+    kube.get: workerdeployments/worker
+    timeout: 3m
+    retry:
+      interval: 5s
+    require:
+      matches:
+        status:
+          targetVersion:
+            status: Current
+    var:
+      BUILD_ID:
+        from: $.status.targetVersion.buildID
+
+  - name: find-v1-deployment
+    exec: kubectl -n e2e-scaling-hpa get deployments -l temporal.io/build-id=$$BUILD_ID -o 'jsonpath={.items[0].metadata.name}'
+    require:
+      exit-code: 0
+    var:
+      DEPLOYMENT:
+        from: stdout
+
+  # Runs on v1, the current version, and is pinned to it from its first workflow task on.
+  - name: start-pinned-workflow
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow start --type WaitForSignal --task-queue e2e-scaling-hpa --workflow-id e2e-scaling-hpa
+    require:
+      exit-code: 0
+
+  - name: workflow-pinned-to-v1
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow show --workflow-id e2e-scaling-hpa
+    timeout: 2m
+    retry:
+      interval: 5s
+    require:
+      out:
+        contains: WorkflowTaskCompleted
+
+  - name: deploy-v2
+    kube.apply: manifests/worker-v2.yaml
+
+  - name: v1-is-draining
+    exec: kubectl -n e2e-scaling-hpa get workerdeployment worker -o 'jsonpath={.status.deprecatedVersions[?(@.buildID=="$$BUILD_ID")].status}'
+    timeout: 3m
+    retry:
+      interval: 5s
+    require:
+      out:
+        contains: Draining
+
+  # Stands in for whatever left the version at 0 (a manual scale-down, an HPA that was edited).
+  - name: scale-v1-to-zero
+    exec: kubectl -n e2e-scaling-hpa scale deployment $$DEPLOYMENT --replicas=0
+    require:
+      exit-code: 0
+
+  # The regression check.
+  - name: controller-scales-v1-to-one
+    kube.get: deployments/$$DEPLOYMENT
+    timeout: 2m
+    retry:
+      interval: 5s
+    require:
+      matches:
+        spec:
+          replicas: 1
+        status:
+          readyReplicas: 1
+
+  - name: release-workflow
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow signal --workflow-id e2e-scaling-hpa --name release
+    require:
+      exit-code: 0
+
+  - name: workflow-completes
+    exec: kubectl -n temporal exec deploy/temporal -- temporal workflow result --workflow-id e2e-scaling-hpa
+    timeout: 2m
+    require:
+      out:
+        contains: released
+
+  - name: v1-is-drained
+    exec: kubectl -n e2e-scaling-hpa get workerdeployment worker -o 'jsonpath={.status.deprecatedVersions[?(@.buildID=="$$BUILD_ID")].status}'
+    timeout: 3m
+    retry:
+      interval: 5s
+    require:
+      out:
+        contains: Drained

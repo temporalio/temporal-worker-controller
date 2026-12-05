@@ -11,6 +11,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 )
 
 // RenderedHashLen is the number of hex characters used for rendered-object hashes stored in
@@ -425,6 +427,39 @@ func HasScaleTarget(raw []byte) bool {
 		return false
 	}
 	return hasScaleTargetRef(spec)
+}
+
+// ScalesFromZero reports whether a WRT's raw template is a scaler that brings
+// a versioned Deployment up from 0 replicas by itself. If so, the controller
+// does not attempt to scale it up from 0. This applies to the following scenarios.
+//   - a KEDA ScaledObject with minReplicaCount set to 0 or unset.
+//   - an HPA with minReplicas explicitly set to 0.
+func ScalesFromZero(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var obj struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Spec       struct {
+			MinReplicaCount *int32 `json:"minReplicaCount"`
+			MinReplicas     *int32 `json:"minReplicas"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	var (
+		kedaScaledObject        = schema.GroupKind{Group: "keda.sh", Kind: "ScaledObject"}
+		horizontalPodAutoscaler = schema.GroupKind{Group: "autoscaling", Kind: "HorizontalPodAutoscaler"}
+	)
+	switch schema.FromAPIVersionAndKind(obj.APIVersion, obj.Kind).GroupKind() {
+	case kedaScaledObject:
+		return ptr.Deref(obj.Spec.MinReplicaCount, 0) == 0
+	case horizontalPodAutoscaler:
+		return ptr.Deref(obj.Spec.MinReplicas, 1) == 0
+	}
+	return false
 }
 
 // hasScaleTargetRef walks and reports whether a scaleTargetRef key
