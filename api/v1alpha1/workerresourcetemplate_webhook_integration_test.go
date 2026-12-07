@@ -16,9 +16,11 @@ package v1alpha1
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -91,6 +93,9 @@ func grantControllerSAHPACreateAccess(ns string) {
 		},
 	}
 	Expect(k8sClient.Create(ctx, rb)).To(Succeed())
+	waitForAccess("system:serviceaccount:test-system:test-controller",
+		[]string{"system:serviceaccounts", "system:serviceaccounts:test-system", "system:authenticated"},
+		ns, "autoscaling", "horizontalpodautoscalers", "create")
 }
 
 // grantUserWRTCreateAccess grants a user permission to create WRTs in ns.
@@ -113,6 +118,29 @@ func grantUserWRTCreateAccess(ns, username string) {
 		Subjects:   []rbacv1.Subject{{Kind: "User", Name: username}},
 	}
 	Expect(k8sClient.Create(ctx, rb)).To(Succeed())
+	waitForAccess(username, []string{"system:authenticated"}, ns, "temporal.io", "workerresourcetemplates", "create")
+}
+
+// waitForAccess waits until the API server's RBAC authorizer allows user to perform verb on
+// resource in ns. A new Role and RoleBinding reach the authorizer asynchronously, so a request
+// made right after creating them, or a SubjectAccessReview made by the webhook, can still be denied.
+func waitForAccess(user string, groups []string, ns, group, resource, verb string) {
+	Eventually(func(g Gomega) {
+		sar := &authorizationv1.SubjectAccessReview{
+			Spec: authorizationv1.SubjectAccessReviewSpec{
+				User:   user,
+				Groups: groups,
+				ResourceAttributes: &authorizationv1.ResourceAttributes{
+					Namespace: ns,
+					Verb:      verb,
+					Group:     group,
+					Resource:  resource,
+				},
+			},
+		}
+		g.Expect(k8sClient.Create(ctx, sar)).To(Succeed())
+		g.Expect(sar.Status.Allowed).To(BeTrue(), "RBAC grant for %s not visible yet", user)
+	}).WithTimeout(10 * time.Second).WithPolling(100 * time.Millisecond).Should(Succeed())
 }
 
 // impersonatedClient returns a k8sClient that sends requests as username.
