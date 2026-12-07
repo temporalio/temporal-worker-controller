@@ -7,6 +7,7 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -161,11 +162,15 @@ func validateRolloutStrategy(s RolloutStrategy) []*field.Error {
 // validateDeploymentSpec examines the supplied WorkerDeploymentSpec structs
 // and returns any warnings about using the deprecated replicas,
 // minReadySeconds and ProgressDeadlineSeconds fields instead of the
-// WorkerDeploymentSpec.Deployment struct field, and about
+// WorkerDeploymentSpec.Deployment struct field, about
 // drainingDeployment.replicas being ignored while an autoscaler manages
-// replicas.
+// replicas, and about a rollback detection window that outlasts the sunset
+// delays.
 func validateDeploymentSpec(spec WorkerDeploymentSpec) admission.Warnings {
 	var warns admission.Warnings
+	if window, retention := spec.Rollback.DetectionWindow(), drainedVersionRetention(spec); window > retention {
+		warns = append(warns, fmt.Sprintf("spec.rollback.detectionWindowDuration (%s) is longer than spec.sunset.scaledownDelay + spec.sunset.deleteDelay (%s); a version that drains quickly may be deleted before the window ends, and a return to it is then not detected as a rollback", window, retention))
+	}
 	if spec.DrainingDeployment != nil && spec.DrainingDeployment.Replicas != nil && spec.DeploymentSpec().Replicas == nil {
 		warns = append(warns, "spec.drainingDeployment.replicas is ignored because spec.deployment.replicas is not set; an autoscaler manages replicas")
 	}
@@ -181,6 +186,19 @@ func validateDeploymentSpec(spec WorkerDeploymentSpec) admission.Warnings {
 		}
 	}
 	return warns
+}
+
+// drainedVersionRetention returns how long a drained version is kept before it is deleted,
+// using the default sunset delays for unset fields.
+func drainedVersionRetention(spec WorkerDeploymentSpec) time.Duration {
+	scaledown, del := defaults.ScaledownDelay, defaults.DeleteDelay
+	if spec.SunsetStrategy.ScaledownDelay != nil {
+		scaledown = spec.SunsetStrategy.ScaledownDelay.Duration
+	}
+	if spec.SunsetStrategy.DeleteDelay != nil {
+		del = spec.SunsetStrategy.DeleteDelay.Duration
+	}
+	return scaledown + del
 }
 
 func newInvalidErr(dep *WorkerDeployment, errs field.ErrorList) *apierrors.StatusError {
