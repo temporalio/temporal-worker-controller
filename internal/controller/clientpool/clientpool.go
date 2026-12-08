@@ -8,6 +8,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -37,6 +39,14 @@ type ClientPoolKey struct {
 // Point ServiceAccountTokenPath at a token projected with the Temporal audience when
 // the default token's audience is not accepted by the server.
 const DefaultServiceAccountTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+
+// serviceAccountTokenRefreshFraction is how far through a token's lifetime the
+// pool waits before asking a ServiceAccountTokenSource for a replacement.
+const serviceAccountTokenRefreshFraction = 0.8
+
+// ServiceAccountTokenSource returns a bearer token for the audience on
+// Connection.spec.serviceAccountToken. The pool caches one token per audience.
+type ServiceAccountTokenSource func(ctx context.Context, audience string) (string, error)
 
 // CachedClient is a Temporal SDK client paired with a validity check. The pool calls IsValid on every
 // cache hit; a false result triggers eviction and re-dial. It is not called at creation time —
@@ -80,11 +90,24 @@ type ClientPool struct {
 	CreateClientFn CreateClientFunc
 
 	// ServiceAccountTokenPath is the shared token file for endpoints without
-	// a configured token file.
+	// a configured token file. Unused when ServiceAccountTokenSource is set.
 	ServiceAccountTokenPath string
 
 	// ServiceAccountTokenPathsByHost maps exact spec.hostPort values to token files.
+	// Unused when ServiceAccountTokenSource is set.
 	ServiceAccountTokenPathsByHost map[string]string
+
+	// ServiceAccountTokenSource, when set, supplies tokens by Connection audience
+	// instead of reading token files.
+	ServiceAccountTokenSource ServiceAccountTokenSource
+
+	tokenCacheMux sync.Mutex
+	tokenCache    map[string]cachedServiceAccountToken
+}
+
+type cachedServiceAccountToken struct {
+	token     string
+	refreshAt time.Time
 }
 
 type AuthConfigError struct{ Err error }
@@ -326,16 +349,37 @@ func readServiceAccountToken(path string) (string, error) {
 	return token, nil
 }
 
-func (cp *ClientPool) fetchClientUsingServiceAccountToken(spec v1alpha1.ConnectionSpec, caCert []byte) (clientAuth, error) {
-	path, err := cp.serviceAccountTokenPath(spec.HostPort)
-	if err != nil {
-		return clientAuth{}, err
-	}
-	// Fail at creation when the file is missing. The callback reads it again per RPC.
-	if _, err := readServiceAccountToken(path); err != nil {
-		return clientAuth{}, err
+func (cp *ClientPool) fetchClientUsingServiceAccountToken(ctx context.Context, spec v1alpha1.ConnectionSpec, caCert []byte) (clientAuth, error) {
+	var readToken func(context.Context) (string, error)
+	if cp.ServiceAccountTokenSource != nil {
+		audience := ""
+		if spec.ServiceAccountToken != nil {
+			audience = spec.ServiceAccountToken.Audience
+		}
+		// Fail at creation when the source cannot provide a token. Later RPCs use the cache.
+		if _, err := cp.tokenFromSource(ctx, audience); err != nil {
+			return clientAuth{}, err
+		}
+		readToken = func(ctx context.Context) (string, error) {
+			return cp.tokenFromSource(ctx, audience)
+		}
+	} else {
+		path, err := cp.serviceAccountTokenPath(spec.HostPort)
+		if err != nil {
+			return clientAuth{}, err
+		}
+		// Fail at creation when the file is missing. The callback reads it again per RPC.
+		if _, err := readServiceAccountToken(path); err != nil {
+			return clientAuth{}, err
+		}
+		readToken = func(context.Context) (string, error) {
+			return readServiceAccountToken(path)
+		}
 	}
 
+	// The token is sent as a bearer credential. The SDK enables TLS for that
+	// credential, and ServerName plus an optional private CA are applied the
+	// same way as API key auth so the controller can verify the frontend.
 	tlsServerName := spec.TLSServerName()
 	tlsCfg := &tls.Config{ServerName: tlsServerName}
 	rootCAs, err := cp.TLSCertPool(caCert)
@@ -344,14 +388,87 @@ func (cp *ClientPool) fetchClientUsingServiceAccountToken(spec v1alpha1.Connecti
 	}
 	tlsCfg.RootCAs = rootCAs
 
-	credentials := sdkclient.NewAPIKeyDynamicCredentials(func(context.Context) (string, error) {
-		return readServiceAccountToken(path)
-	})
+	credentials := sdkclient.NewAPIKeyDynamicCredentials(readToken)
 	return clientAuth{
 		mode:        v1alpha1.AuthModeServiceAccountToken,
 		tls:         tlsCfg,
 		credentials: credentials,
 	}, nil
+}
+
+func (cp *ClientPool) tokenFromSource(ctx context.Context, audience string) (string, error) {
+	now := time.Now()
+	cp.tokenCacheMux.Lock()
+	if ent, ok := cp.tokenCache[audience]; ok && now.Before(ent.refreshAt) {
+		token := ent.token
+		cp.tokenCacheMux.Unlock()
+		return token, nil
+	}
+	cp.tokenCacheMux.Unlock()
+
+	token, err := cp.ServiceAccountTokenSource(ctx, audience)
+	if err != nil {
+		return "", err
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", fmt.Errorf("service account token source returned an empty token for audience %q", audience)
+	}
+	cp.tokenCacheMux.Lock()
+	defer cp.tokenCacheMux.Unlock()
+	if cp.tokenCache == nil {
+		cp.tokenCache = map[string]cachedServiceAccountToken{}
+	}
+	// Another caller may have refreshed this audience while the source ran.
+	if ent, ok := cp.tokenCache[audience]; ok && now.Before(ent.refreshAt) {
+		return ent.token, nil
+	}
+	cp.tokenCache[audience] = cachedServiceAccountToken{
+		token:     token,
+		refreshAt: serviceAccountTokenRefreshAt(token, now),
+	}
+	return token, nil
+}
+
+// serviceAccountTokenRefreshAt is 80% of the way from iat to exp. Tokens without
+// those claims are not reused.
+func serviceAccountTokenRefreshAt(token string, now time.Time) time.Time {
+	iat, exp, ok := jwtIssuedAndExpiry(token)
+	if !ok {
+		return now
+	}
+	start := now
+	if iat > 0 {
+		start = time.Unix(iat, 0)
+	}
+	end := time.Unix(exp, 0)
+	if !end.After(start) {
+		return now
+	}
+	lifetime := end.Sub(start)
+	return start.Add(time.Duration(float64(lifetime) * serviceAccountTokenRefreshFraction))
+}
+
+func jwtIssuedAndExpiry(token string) (iat, exp int64, ok bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		payload, err = base64.URLEncoding.DecodeString(parts[1])
+		if err != nil {
+			return 0, 0, false
+		}
+	}
+	var claims struct {
+		IssuedAt int64 `json:"iat"`
+		Expiry   int64 `json:"exp"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil || claims.Expiry <= 0 {
+		return 0, 0, false
+	}
+	return claims.IssuedAt, claims.Expiry, true
 }
 
 func (cp *ClientPool) fetchClientUsingNoCredentials(spec v1alpha1.ConnectionSpec, caCert []byte) (clientAuth, error) {
@@ -439,7 +556,7 @@ func (cp *ClientPool) parseClientSecret(
 		return cp.fetchClientUsingAPIKeySecret(spec, k8sNamespace, caCert)
 
 	case v1alpha1.AuthModeServiceAccountToken:
-		return cp.fetchClientUsingServiceAccountToken(spec, caCert)
+		return cp.fetchClientUsingServiceAccountToken(ctx, spec, caCert)
 
 	case v1alpha1.AuthModeNoCredentials:
 		return cp.fetchClientUsingNoCredentials(spec, caCert)

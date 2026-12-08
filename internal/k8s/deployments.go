@@ -437,7 +437,7 @@ func ComputeConnectionSpecHash(connection temporaliov1alpha1.ConnectionSpec) str
 		_, _ = hasher.Write([]byte("\x00sa-token\x00"))
 		_, _ = hasher.Write([]byte(auth.Audience))
 		_, _ = hasher.Write([]byte("\x00"))
-		_, _ = hasher.Write([]byte(strconv.FormatInt(auth.ExpirationSecondsOrDefault(), 10)))
+		_, _ = hasher.Write([]byte(strconv.FormatInt(serviceAccountTokenExpirationSeconds(auth), 10)))
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil))
@@ -601,9 +601,18 @@ func ApplyControllerPodSpecModifications(
 	}
 }
 
+// serviceAccountTokenExpirationSeconds is the lifetime requested for a worker
+// token. An unset spec uses the one-hour default.
+func serviceAccountTokenExpirationSeconds(auth *temporaliov1alpha1.ServiceAccountTokenAuth) int64 {
+	if auth == nil || auth.ExpirationSeconds == nil {
+		return temporaliov1alpha1.DefaultServiceAccountTokenExpirationSeconds
+	}
+	return *auth.ExpirationSeconds
+}
+
 // ServiceAccountTokenVolume is the projected token kubelet refreshes for worker pods.
 func ServiceAccountTokenVolume(auth *temporaliov1alpha1.ServiceAccountTokenAuth) corev1.Volume {
-	expiration := auth.ExpirationSecondsOrDefault()
+	expiration := serviceAccountTokenExpirationSeconds(auth)
 	return corev1.Volume{
 		Name: TemporalSATokenVolumeName,
 		VolumeSource: corev1.VolumeSource{

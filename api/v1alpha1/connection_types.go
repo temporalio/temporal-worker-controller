@@ -83,15 +83,6 @@ type ServiceAccountTokenAuth struct {
 	ExpirationSeconds *int64 `json:"expirationSeconds,omitempty"`
 }
 
-// ExpirationSecondsOrDefault returns ExpirationSeconds, or
-// DefaultServiceAccountTokenExpirationSeconds when unset.
-func (s *ServiceAccountTokenAuth) ExpirationSecondsOrDefault() int64 {
-	if s == nil || s.ExpirationSeconds == nil {
-		return DefaultServiceAccountTokenExpirationSeconds
-	}
-	return *s.ExpirationSeconds
-}
-
 // ConnectionSpec defines the desired state of Connection
 // +kubebuilder:validation:XValidation:rule="!(has(self.mutualTLSSecretRef) && has(self.apiKeySecretRef))",message="Only one of mutualTLSSecretRef or apiKeySecretRef may be set"
 // +kubebuilder:validation:XValidation:rule="!(has(self.mutualTLSSecretRef) && has(self.serviceAccountToken))",message="Only one of mutualTLSSecretRef or serviceAccountToken may be set"

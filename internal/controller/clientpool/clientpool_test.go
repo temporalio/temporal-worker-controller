@@ -12,11 +12,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -541,7 +543,7 @@ func TestReadServiceAccountToken_Rotation(t *testing.T) {
 func TestFetchServiceAccountToken_MissingOrEmptyFile(t *testing.T) {
 	cp := newTestPool()
 	cp.ServiceAccountTokenPath = filepath.Join(t.TempDir(), "missing")
-	_, err := cp.fetchClientUsingServiceAccountToken(temporaliov1alpha1.ConnectionSpec{
+	_, err := cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{
 		HostPort:            "localhost:7233",
 		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
 	}, nil)
@@ -590,7 +592,7 @@ func TestServiceAccountTokenPathForEndpoint(t *testing.T) {
 	}
 
 	require.NoError(t, os.Remove(eastPath))
-	_, err = cp.fetchClientUsingServiceAccountToken(temporaliov1alpha1.ConnectionSpec{HostPort: east}, nil)
+	_, err = cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{HostPort: east}, nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.ErrorContains(t, err, eastPath)
 }
@@ -601,7 +603,7 @@ func TestFetchServiceAccountToken_SetsCredentialsAndTLS(t *testing.T) {
 	cp := newTestPool()
 	cp.ServiceAccountTokenPath = path
 
-	a, err := cp.fetchClientUsingServiceAccountToken(temporaliov1alpha1.ConnectionSpec{
+	a, err := cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{
 		HostPort: "localhost:7233",
 		TLS:      &temporaliov1alpha1.ConnectionTLSConfig{ServerName: "temporal.internal"},
 		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{
@@ -614,6 +616,68 @@ func TestFetchServiceAccountToken_SetsCredentialsAndTLS(t *testing.T) {
 	require.NotNil(t, a.tls)
 	assert.Equal(t, "temporal.internal", a.tls.ServerName)
 	assert.Nil(t, a.tls.RootCAs)
+}
+
+func TestServiceAccountTokenSource_CachesUntilRefresh(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenPath = filepath.Join(t.TempDir(), "unused")
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		return testJWT(now, now+1000), nil
+	}
+
+	spec := temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
+	}
+	_, err := cp.fetchClientUsingServiceAccountToken(context.Background(), spec, nil)
+	require.NoError(t, err)
+	_, err = cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+
+	_, err = cp.tokenFromSource(context.Background(), "other")
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+}
+
+func TestServiceAccountTokenSource_RefreshesAfterMostOfLifetime(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		// 80% of this lifetime is already behind us.
+		return testJWT(now-90, now+10), nil
+	}
+
+	_, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	_, err = cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+}
+
+func TestServiceAccountTokenSource_Error(t *testing.T) {
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		return "", errors.New("issuer unavailable")
+	}
+	_, err := cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
+	}, nil)
+	require.ErrorContains(t, err, "issuer unavailable")
+}
+
+func testJWT(iat, exp int64) string {
+	header := "e30" // {}
+	payload := base64.RawURLEncoding.EncodeToString([]byte(
+		`{"iat":` + strconv.FormatInt(iat, 10) + `,"exp":` + strconv.FormatInt(exp, 10) + `}`,
+	))
+	return header + "." + payload + ".sig"
 }
 
 func TestServiceAccountToken_SkipsCheckHealth(t *testing.T) {

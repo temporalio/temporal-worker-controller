@@ -382,7 +382,9 @@ creds := client.NewAPIKeyDynamicCredentials(func(ctx context.Context) (string, e
 })
 ```
 
-The controller authenticates with its own pod token. By default, it reads `/var/run/secrets/kubernetes.io/serviceaccount/token`, which is issued for the Kubernetes API server. When Temporal expects a different audience, project a token onto the controller and pass `--service-account-token-path`.
+The controller authenticates with its own pod token, not the worker token. By default, it reads `/var/run/secrets/kubernetes.io/serviceaccount/token`, which is issued for the Kubernetes API server. When Temporal expects a different audience, project a token onto the controller and pass `--service-account-token-path`.
+
+A binary that embeds the controller can pass `WithServiceAccountTokenSource` instead of mounting files. The pool calls that function with the Connection's audience, keeps one token per audience, and calls it again after 80% of the token lifetime (`iat` to `exp`). File flags stay in use when the option is unset.
 
 > [!NOTE]
 > The Helm chart projects the token and sets the flag when you configure `connection.serviceAccountToken.audience` in `values.yaml`.
@@ -441,6 +443,16 @@ r := controller.New(mgr,
             Client:  client,
             IsValid: func() bool { return true }, // e.g. check cert/token expiry, not a readiness probe
         }, nil
+    }),
+)
+```
+
+`WithServiceAccountTokenSource` replaces the controller's token files for `spec.serviceAccountToken` connections. Worker pods still get a projected token from the Connection. The pool does not include a Kubernetes TokenRequest implementation; that can project a token for the controller's own ServiceAccount in a follow-up.
+
+```go
+r := controller.New(mgr,
+    controller.WithServiceAccountTokenSource(func(ctx context.Context, audience string) (string, error) {
+        return tokenForAudience(ctx, audience)
     }),
 )
 ```

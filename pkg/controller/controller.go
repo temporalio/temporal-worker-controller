@@ -29,6 +29,9 @@ type CachedClient = clientpool.CachedClient
 // dialing, and health check. The pool caches the returned CachedClient.
 type CreateClientFunc = clientpool.CreateClientFunc
 
+// ServiceAccountTokenSource returns a controller bearer token for a Connection audience.
+type ServiceAccountTokenSource = clientpool.ServiceAccountTokenSource
+
 // CustomizeClientOptionsFunc mutates SDK client options before dialing. It only applies to
 // the default client-creation path (WithDefaultClient).
 type CustomizeClientOptionsFunc func(sdkclient.Options) sdkclient.Options
@@ -47,6 +50,7 @@ var (
 	WithDisableClusterConnections                  = config.WithDisableClusterConnections
 	WithServiceAccountTokenPath                    = config.WithServiceAccountTokenPath
 	WithServiceAccountTokenPathsByHost             = config.WithServiceAccountTokenPathsByHost
+	WithServiceAccountTokenSource                  = config.WithServiceAccountTokenSource
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 	WithControllerIdentity                         = config.WithControllerIdentity
@@ -76,6 +80,7 @@ func New(mgr ctrl.Manager, opts ...Option) (*Controller, error) {
 	pool := clientpool.New(cfg.PoolLogger, mgr.GetClient(), cfg.CustomClientOptions)
 	pool.ServiceAccountTokenPath = cfg.ServiceAccountTokenPath
 	pool.ServiceAccountTokenPathsByHost = cfg.ServiceAccountTokenPathsByHost
+	pool.ServiceAccountTokenSource = cfg.ServiceAccountTokenSource
 	if cfg.CreateClient != nil {
 		pool.CreateClientFn = cfg.CreateClient
 	}
