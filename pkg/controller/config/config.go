@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"time"
 
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
@@ -72,6 +73,10 @@ type Config struct {
 	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate
 	// objects; an empty list rejects every kind.
 	WRTAllowedKinds []string
+	// DefaultRollbackDetectionWindow is the rollback detection window used for
+	// WorkerDeployments that don't set spec.rollback.detectionWindowDuration.
+	// Nil means the built-in default of one hour.
+	DefaultRollbackDetectionWindow *time.Duration
 }
 
 // ConfigFromEnv returns a new Config struct popualated with any options read
@@ -219,5 +224,14 @@ func WithWRTHPAMatchLabelsStripTemporalPrefix(strip bool) Option {
 func WithWRTAllowedKinds(kinds []string) Option {
 	return func(c *Config) {
 		c.WRTAllowedKinds = kinds
+	}
+}
+
+// WithDefaultRollbackDetectionWindow sets the rollback detection window used for
+// WorkerDeployments that don't set spec.rollback.detectionWindowDuration. A zero
+// window disables rollback detection for those WorkerDeployments.
+func WithDefaultRollbackDetectionWindow(window time.Duration) Option {
+	return func(c *Config) {
+		c.DefaultRollbackDetectionWindow = &window
 	}
 }

@@ -260,9 +260,10 @@ func TestWorkerDeployment_DrainingReplicasWarning(t *testing.T) {
 
 func TestWorkerDeployment_ValidateCreate_RollbackWindowWarning(t *testing.T) {
 	tests := map[string]struct {
-		window       *metav1.Duration
-		sunset       temporaliov1alpha1.SunsetStrategy
-		wantWarnings []string
+		window            *metav1.Duration
+		controllerDefault *time.Duration
+		sunset            temporaliov1alpha1.SunsetStrategy
+		wantWarnings      []string
 	}{
 		"default window and sunset delays": {},
 		"window within default sunset delays": {
@@ -279,7 +280,23 @@ func TestWorkerDeployment_ValidateCreate_RollbackWindowWarning(t *testing.T) {
 				DeleteDelay:    &metav1.Duration{Duration: 7 * 24 * time.Hour},
 			},
 		},
-		"default window longer than short sunset delays": {
+		"built-in default window longer than short sunset delays": {
+			sunset: temporaliov1alpha1.SunsetStrategy{
+				ScaledownDelay: &metav1.Duration{Duration: 10 * time.Minute},
+				DeleteDelay:    &metav1.Duration{Duration: 10 * time.Minute},
+			},
+			wantWarnings: []string{"the default rollback detection window (1h0m0s) is longer than"},
+		},
+		"controller default window longer than default sunset delays": {
+			controllerDefault: durationPtr(7 * 24 * time.Hour),
+			wantWarnings:      []string{"the default rollback detection window (168h0m0s) is longer than"},
+		},
+		"explicit window overrides a long controller default": {
+			window:            &metav1.Duration{Duration: time.Hour},
+			controllerDefault: durationPtr(7 * 24 * time.Hour),
+		},
+		"explicit window longer than short sunset delays": {
+			window: &metav1.Duration{Duration: time.Hour},
 			sunset: temporaliov1alpha1.SunsetStrategy{
 				ScaledownDelay: &metav1.Duration{Duration: 10 * time.Minute},
 				DeleteDelay:    &metav1.Duration{Duration: 10 * time.Minute},
@@ -296,8 +313,8 @@ func TestWorkerDeployment_ValidateCreate_RollbackWindowWarning(t *testing.T) {
 			}
 			dep.Spec.SunsetStrategy = tc.sunset
 
-			webhook := &temporaliov1alpha1.WorkerDeployment{}
-			warns, err := webhook.ValidateCreate(context.Background(), dep)
+			validator := &temporaliov1alpha1.WorkerDeploymentValidator{DefaultRollbackDetectionWindow: tc.controllerDefault}
+			warns, err := validator.ValidateCreate(context.Background(), dep)
 
 			require.NoError(t, err)
 			require.Len(t, warns, len(tc.wantWarnings))
@@ -375,7 +392,7 @@ func TestWorkerDeployment_Default(t *testing.T) {
 			obj: testhelpers.MakeWDWithName("default-rollback-window", ""),
 			expected: func(t *testing.T, obj *temporaliov1alpha1.WorkerDeployment) {
 				assert.Nil(t, obj.Spec.Rollback)
-				assert.Equal(t, time.Hour, obj.Spec.Rollback.DetectionWindow())
+				assert.Equal(t, time.Hour, obj.Spec.Rollback.DetectionWindow(nil))
 			},
 		},
 		"keeps an explicit rollback detection window": {
@@ -406,3 +423,34 @@ func TestWorkerDeployment_Default(t *testing.T) {
 		})
 	}
 }
+
+func TestRollbackConfig_DetectionWindow(t *testing.T) {
+	tests := map[string]struct {
+		config            *temporaliov1alpha1.RollbackConfig
+		controllerDefault *time.Duration
+		want              time.Duration
+	}{
+		"nothing set":                      {want: time.Hour},
+		"empty config":                     {config: &temporaliov1alpha1.RollbackConfig{}, want: time.Hour},
+		"controller default":               {controllerDefault: durationPtr(24 * time.Hour), want: 24 * time.Hour},
+		"zero controller default disables": {controllerDefault: durationPtr(0), want: 0},
+		"spec overrides controller default": {
+			config:            &temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 2 * time.Hour}},
+			controllerDefault: durationPtr(24 * time.Hour),
+			want:              2 * time.Hour,
+		},
+		"zero spec window disables": {
+			config:            &temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 0}},
+			controllerDefault: durationPtr(24 * time.Hour),
+			want:              0,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.config.DetectionWindow(tc.controllerDefault))
+		})
+	}
+}
+
+func durationPtr(d time.Duration) *time.Duration { return &d }

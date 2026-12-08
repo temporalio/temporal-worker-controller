@@ -121,6 +121,8 @@ The window is set with `rollback.detectionWindowDuration` and is measured from t
 
 A version can only be rolled back to while the controller still tracks it: once it has been Drained for `sunset.scaledownDelay` plus `sunset.deleteDelay` (25 hours by default), it is deleted, and a return to it is a normal rollout whatever the window. Raise those delays too if you need a longer window; the webhook warns when the window is longer than them.
 
+To change the default for all WorkerDeployments, set the Helm value `rollback.defaultDetectionWindowDuration` (or run the controller with `--default-rollback-detection-window`). A WorkerDeployment's own `rollback.detectionWindowDuration` takes precedence over it. The webhook checks the effective window, explicit or default, against each WorkerDeployment's sunset delays.
+
 Set the window to `0s` to turn rollback detection off. A return to a previous version is then rolled out with the configured strategy, like any other change.
 
 ```yaml

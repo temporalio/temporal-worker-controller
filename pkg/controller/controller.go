@@ -54,6 +54,7 @@ var (
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 	WithControllerIdentity                         = config.WithControllerIdentity
+	WithDefaultRollbackDetectionWindow             = config.WithDefaultRollbackDetectionWindow
 )
 
 // DefaultServiceAccountTokenPath is the projected token kubelet mounts on the controller pod.

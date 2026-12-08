@@ -618,17 +618,22 @@ type RollbackConfig struct {
 	// being current for a return to it to be treated as a rollback. A rollback routes all traffic
 	// to that version at once, without following the rollout steps or waiting for the gate.
 	// Set to 0s to disable rollback detection.
-	// Defaults to 1 hour when unset. The default is applied by the controller rather than
+	// Defaults to the controller-wide default rollback detection window, which is 1 hour unless the
+	// controller is configured otherwise. The default is applied by the controller rather than
 	// stored in the resource.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="detectionWindowDuration must not be negative"
 	DetectionWindowDuration *metav1.Duration `json:"detectionWindowDuration,omitempty"`
 }
 
-// DetectionWindow returns the rollback detection window, or the default when it is unset.
-func (c *RollbackConfig) DetectionWindow() time.Duration {
+// DetectionWindow returns the effective rollback detection window: the configured window, or
+// else controllerDefault when it is set, or else the built-in default.
+func (c *RollbackConfig) DetectionWindow(controllerDefault *time.Duration) time.Duration {
 	if c != nil && c.DetectionWindowDuration != nil {
 		return c.DetectionWindowDuration.Duration
+	}
+	if controllerDefault != nil {
+		return *controllerDefault
 	}
 	return defaults.RollbackDetectionWindow
 }
