@@ -869,6 +869,94 @@ func TestSubstituteMetricTemplateVars(t *testing.T) {
 	})
 }
 
+func TestScalesFromZero(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{
+			name: "KEDA with minReplicaCount 0",
+			raw: `{
+				"apiVersion": "keda.sh/v1alpha1",
+				"kind": "ScaledObject",
+				"spec": {"scaleTargetRef": {}, "minReplicaCount": 0}
+			}`,
+			want: true,
+		},
+		{
+			name: "KEDA with minReplicaCount unset",
+			raw: `{
+				"apiVersion": "keda.sh/v1alpha1",
+				"kind": "ScaledObject",
+				"spec": {"scaleTargetRef": {}}
+			}`,
+			want: true,
+		},
+		{
+			name: "KEDA with minReplicaCount 1",
+			raw: `{
+				"apiVersion": "keda.sh/v1alpha1",
+				"kind": "ScaledObject",
+				"spec": {"scaleTargetRef": {}, "minReplicaCount": 1}
+			}`,
+			want: false,
+		},
+		{
+			name: "HPA with minReplicas 0",
+			raw: `{
+				"apiVersion": "autoscaling/v2",
+				"kind": "HorizontalPodAutoscaler",
+				"spec": {"scaleTargetRef": {}, "minReplicas": 0, "maxReplicas": 5}
+			}`,
+			want: true,
+		},
+		{
+			name: "HPA with minReplicas unset",
+			raw: `{
+				"apiVersion": "autoscaling/v2",
+				"kind": "HorizontalPodAutoscaler",
+				"spec": {"scaleTargetRef": {}, "maxReplicas": 5}
+			}`,
+			want: false,
+		},
+		{
+			name: "HPA with minReplicas 2",
+			raw: `{
+				"apiVersion": "autoscaling/v2",
+				"kind": "HorizontalPodAutoscaler",
+				"spec": {"scaleTargetRef": {}, "minReplicas": 2, "maxReplicas": 5}
+			}`,
+			want: false,
+		},
+		{
+			name: "unknown kind with a 0 minimum",
+			raw: `{
+				"apiVersion": "example.com/v1",
+				"kind": "Scaler",
+				"spec": {"scaleTargetRef": {}, "minReplicaCount": 0}
+			}`,
+			want: false,
+		},
+		{
+			name: "PodDisruptionBudget",
+			raw: `{
+				"apiVersion": "policy/v1",
+				"kind": "PodDisruptionBudget",
+				"spec": {"minAvailable": 1}
+			}`,
+			want: false,
+		},
+		{name: "invalid JSON", raw: `{`, want: false},
+		{name: "empty", raw: ``, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, ScalesFromZero([]byte(tt.raw)))
+		})
+	}
+}
+
 func TestHasScaleTarget(t *testing.T) {
 	t.Run("detects the sentinel in a KEDA ScaledObject", func(t *testing.T) {
 		raw := []byte(`{
