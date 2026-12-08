@@ -46,6 +46,10 @@ type VersionInfo struct {
 	// Nil if the version was never current or if the server doesn't support this field.
 	LastCurrentTime *time.Time
 
+	// LastDeactivationTime is the timestamp when this version last stopped being current or ramping.
+	// Nil if the version is current or ramping, was never either, or the server doesn't support this field.
+	LastDeactivationTime *time.Time
+
 	// TaskQueuesWithoutPollers lists the names of this version's task queues that were
 	// confirmed to have no active poller. A checked version with no such queues has a
 	// non-nil, empty slice. Nil means poller status was never checked for this version
@@ -209,10 +213,11 @@ func GetWorkerDeploymentState(
 		versionInfo := versionInfoFromVersionSummary(
 			ctx, l, client, targetBuildID, strategy, depHandle, routingConfig,
 			&deploymentpb.WorkerDeploymentInfo_WorkerDeploymentVersionSummary{
-				DeploymentVersion: info.GetDeploymentVersion(),
-				Status:            info.GetStatus(),
-				DrainageInfo:      info.GetDrainageInfo(),
-				LastCurrentTime:   info.GetLastCurrentTime(),
+				DeploymentVersion:    info.GetDeploymentVersion(),
+				Status:               info.GetStatus(),
+				DrainageInfo:         info.GetDrainageInfo(),
+				LastCurrentTime:      info.GetLastCurrentTime(),
+				LastDeactivationTime: info.GetLastDeactivationTime(),
 			},
 		)
 		if versionInfo == nil || versionInfo.Status == temporaliov1alpha1.VersionStatusNotRegistered {
@@ -331,6 +336,10 @@ func versionInfoFromVersionSummary(
 	if lct := summary.GetLastCurrentTime(); lct != nil {
 		t := lct.AsTime()
 		out.LastCurrentTime = &t
+	}
+	if ldt := summary.GetLastDeactivationTime(); ldt != nil {
+		t := ldt.AsTime()
+		out.LastDeactivationTime = &t
 	}
 	return out
 }

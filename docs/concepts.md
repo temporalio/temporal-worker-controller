@@ -120,6 +120,10 @@ Notes on gate inputs:
 - The value must be a JSON object (not a string containing JSON).
 - Large/sensitive payloads should use `inputFrom.secretKeyRef` or split into smaller documents.
 
+### Rollback Configuration
+Defines when a return to a previous version is treated as a rollback:
+- **detectionWindowDuration**: How recently a previously-current version must have stopped being current for a return to it to be treated as a rollback. A rollback routes all traffic to that version at once, without following the rollout steps or waiting for the gate. Defaults to `1h`; `0s` turns rollback detection off. See [Rollback Strategy](configuration.md#rollback-strategy)
+
 ### Sunset Configuration
 Defines how Drained versions are cleaned up:
 - **scaledownDelay**: How long to wait after a version has been Drained before scaling pods to zero

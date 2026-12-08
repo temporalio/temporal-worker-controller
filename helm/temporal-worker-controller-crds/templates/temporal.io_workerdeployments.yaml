@@ -3954,6 +3954,14 @@ spec:
               replicas:
                 format: int32
                 type: integer
+              rollback:
+                properties:
+                  detectionWindowDuration:
+                    type: string
+                    x-kubernetes-validations:
+                    - message: detectionWindowDuration must not be negative
+                      rule: duration(self) >= duration('0s')
+                type: object
               rollout:
                 properties:
                   gate:
