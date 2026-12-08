@@ -242,9 +242,10 @@ func testMissingSummaryVersionIsDescribedBeforeDeletion(
 	})
 
 	poolKey := clientpool.ClientPoolKey{
-		HostPort:  temporalConnection.Spec.HostPort,
-		Namespace: twd.Spec.WorkerOptions.TemporalNamespace,
-		AuthMode:  temporaliov1alpha1.AuthModeNoCredentials,
+		HostPort:     temporalConnection.Spec.HostPort,
+		Namespace:    twd.Spec.WorkerOptions.TemporalNamespace,
+		K8sNamespace: namespace,
+		AuthMode:     temporaliov1alpha1.AuthModeNoCredentials,
 	}
 	originalClient := clientPool.Clients()[poolKey]
 	if originalClient == nil {
