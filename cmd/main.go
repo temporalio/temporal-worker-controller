@@ -94,6 +94,7 @@ func main() {
 			serviceAccountTokenPathsByHost[hostPort] = path
 			return nil
 		},
+	)
 	flag.StringVar(
 		&defaultRollbackDetectionWindow,
 		"default-rollback-detection-window",
