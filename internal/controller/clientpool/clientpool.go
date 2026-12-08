@@ -33,6 +33,9 @@ type ClientPoolKey struct {
 	SecretName          string            // invalidate cache when the secret name changes
 	TLSCACertSecretName string            // invalidate cache when TLS.CACertSecretRef changes
 	AuthMode            v1alpha1.AuthMode // invalidate cache when the auth mode changes
+	// ServiceAccountTokenAudience invalidates the cache when the Connection
+	// audience changes. Service account auth does not use SecretName.
+	ServiceAccountTokenAudience string
 }
 
 // DefaultServiceAccountTokenPath is the projected token kubelet mounts on every pod.
@@ -108,6 +111,7 @@ type ClientPool struct {
 type cachedServiceAccountToken struct {
 	token     string
 	refreshAt time.Time
+	expiresAt time.Time
 }
 
 type AuthConfigError struct{ Err error }
@@ -212,13 +216,18 @@ func (cp *ClientPool) defaultValidityCheck(auth clientAuth) func() bool {
 }
 
 func (cp *ClientPool) createKey(spec v1alpha1.ConnectionSpec, temporalNamespace string) ClientPoolKey {
+	audience := ""
+	if spec.AuthMode() == v1alpha1.AuthModeServiceAccountToken && spec.ServiceAccountToken != nil {
+		audience = spec.ServiceAccountToken.Audience
+	}
 	return ClientPoolKey{
-		HostPort:            spec.HostPort,
-		TLSServerName:       spec.TLSServerName(),
-		Namespace:           temporalNamespace,
-		SecretName:          spec.SecretName(),
-		TLSCACertSecretName: spec.TLSCACertSecretName(),
-		AuthMode:            spec.AuthMode(),
+		HostPort:                    spec.HostPort,
+		TLSServerName:               spec.TLSServerName(),
+		Namespace:                   temporalNamespace,
+		SecretName:                  spec.SecretName(),
+		TLSCACertSecretName:         spec.TLSCACertSecretName(),
+		AuthMode:                    spec.AuthMode(),
+		ServiceAccountTokenAudience: audience,
 	}
 }
 
@@ -407,12 +416,19 @@ func (cp *ClientPool) tokenFromSource(ctx context.Context, audience string) (str
 	cp.tokenCacheMux.Unlock()
 
 	token, err := cp.ServiceAccountTokenSource(ctx, audience)
-	if err != nil {
-		return "", err
+	if err == nil {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			err = fmt.Errorf("service account token source returned an empty token for audience %q", audience)
+		}
 	}
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return "", fmt.Errorf("service account token source returned an empty token for audience %q", audience)
+	if err != nil {
+		cp.tokenCacheMux.Lock()
+		defer cp.tokenCacheMux.Unlock()
+		if ent, ok := cp.tokenCache[audience]; ok && time.Now().Before(ent.expiresAt) {
+			return ent.token, nil
+		}
+		return "", err
 	}
 	cp.tokenCacheMux.Lock()
 	defer cp.tokenCacheMux.Unlock()
@@ -423,30 +439,33 @@ func (cp *ClientPool) tokenFromSource(ctx context.Context, audience string) (str
 	if ent, ok := cp.tokenCache[audience]; ok && now.Before(ent.refreshAt) {
 		return ent.token, nil
 	}
+	refreshAt, expiresAt := serviceAccountTokenLifetime(token, now)
 	cp.tokenCache[audience] = cachedServiceAccountToken{
 		token:     token,
-		refreshAt: serviceAccountTokenRefreshAt(token, now),
+		refreshAt: refreshAt,
+		expiresAt: expiresAt,
 	}
 	return token, nil
 }
 
-// serviceAccountTokenRefreshAt is 80% of the way from iat to exp. Tokens without
-// those claims are not reused.
-func serviceAccountTokenRefreshAt(token string, now time.Time) time.Time {
+// serviceAccountTokenLifetime is when to refresh (80% of the way from iat to exp)
+// and when the token expires. Tokens without those claims are not reused.
+func serviceAccountTokenLifetime(token string, now time.Time) (refreshAt, expiresAt time.Time) {
 	iat, exp, ok := jwtIssuedAndExpiry(token)
 	if !ok {
-		return now
+		return now, now
 	}
+	expiresAt = time.Unix(exp, 0)
 	start := now
 	if iat > 0 {
 		start = time.Unix(iat, 0)
 	}
-	end := time.Unix(exp, 0)
-	if !end.After(start) {
-		return now
+	if !expiresAt.After(start) {
+		return now, expiresAt
 	}
-	lifetime := end.Sub(start)
-	return start.Add(time.Duration(float64(lifetime) * serviceAccountTokenRefreshFraction))
+	lifetime := expiresAt.Sub(start)
+	refreshAt = start.Add(time.Duration(float64(lifetime) * serviceAccountTokenRefreshFraction))
+	return refreshAt, expiresAt
 }
 
 func jwtIssuedAndExpiry(token string) (iat, exp int64, ok bool) {

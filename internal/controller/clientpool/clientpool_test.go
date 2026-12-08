@@ -660,6 +660,62 @@ func TestServiceAccountTokenSource_RefreshesAfterMostOfLifetime(t *testing.T) {
 	assert.Equal(t, 2, calls)
 }
 
+func TestServiceAccountTokenSource_KeepsTokenWhenRefreshFails(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		if calls == 1 {
+			// Past the refresh point, still unexpired.
+			return testJWT(now-90, now+10), nil
+		}
+		return "", errors.New("issuer unavailable")
+	}
+
+	token, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	again, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	assert.Equal(t, token, again)
+	assert.Equal(t, 2, calls)
+}
+
+func TestServiceAccountTokenSource_ErrorWhenCachedTokenExpired(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		if calls == 1 {
+			return testJWT(now-100, now-1), nil
+		}
+		return "", errors.New("issuer unavailable")
+	}
+
+	_, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	_, err = cp.tokenFromSource(context.Background(), "temporal")
+	require.ErrorContains(t, err, "issuer unavailable")
+	assert.Equal(t, 2, calls)
+}
+
+func TestCreateKey_IncludesServiceAccountTokenAudience(t *testing.T) {
+	cp := newTestPool()
+	spec := func(audience string) temporaliov1alpha1.ConnectionSpec {
+		s := temporaliov1alpha1.ConnectionSpec{HostPort: "temporal.example:7233"}
+		if audience != "" {
+			s.ServiceAccountToken = &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: audience}
+		}
+		return s
+	}
+	east := cp.createKey(spec("east"), "default")
+	west := cp.createKey(spec("west"), "default")
+	assert.NotEqual(t, east, west)
+	assert.Equal(t, "east", east.ServiceAccountTokenAudience)
+	assert.Empty(t, cp.createKey(spec(""), "default").ServiceAccountTokenAudience)
+}
+
 func TestServiceAccountTokenSource_Error(t *testing.T) {
 	cp := newTestPool()
 	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
