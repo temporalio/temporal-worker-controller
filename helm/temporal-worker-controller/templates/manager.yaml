@@ -103,6 +103,10 @@ spec:
           value: {{ join "," $allKinds | quote }}
         - name: WRT_HPA_MATCH_LABELS_STRIP_TEMPORAL_PREFIX
           value: {{ .Values.workerResourceTemplate.hpaMatchLabelsStripTemporalPrefix | quote }}
+        {{- with .Values.rollback.defaultDetectionWindowDuration }}
+        - name: CONTROLLER_DEFAULT_ROLLBACK_DETECTION_WINDOW
+          value: {{ . | quote }}
+        {{- end }}
         {{- with .Values.rbac.restrictWatchNamespaces }}
         - name: WATCH_NAMESPACES
           value: {{ join "," . | quote }}

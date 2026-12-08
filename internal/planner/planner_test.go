@@ -4596,7 +4596,8 @@ func TestIsRollbackScenario(t *testing.T) {
 	threeHoursAgo := time.Now().Add(-3 * time.Hour)
 
 	defaultConfig := &Config{
-		RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+		RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+		RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 	}
 
 	testCases := []struct {
@@ -4803,8 +4804,8 @@ func TestIsRollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
-				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
-				Rollback:        temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 7 * 24 * time.Hour}},
+				RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				RollbackDetectionWindow: 7 * 24 * time.Hour,
 			},
 			expectedResult: true,
 		},
@@ -4826,8 +4827,8 @@ func TestIsRollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
-				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
-				Rollback:        temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: time.Minute}},
+				RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				RollbackDetectionWindow: time.Minute,
 			},
 			expectedResult: false,
 		},
@@ -4849,8 +4850,8 @@ func TestIsRollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
-				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
-				Rollback:        temporaliov1alpha1.RollbackConfig{DetectionWindowDuration: &metav1.Duration{Duration: 0}},
+				RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				RollbackDetectionWindow: 0,
 			},
 			expectedResult: false,
 		},
@@ -4911,6 +4912,7 @@ func TestGetVersionConfigDiff_RollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
+				RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateProgressive,
 					Steps: []temporaliov1alpha1.RolloutStep{
@@ -4956,6 +4958,7 @@ func TestGetVersionConfigDiff_RollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
+				RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateProgressive,
 					Steps: []temporaliov1alpha1.RolloutStep{
@@ -5000,6 +5003,7 @@ func TestGetVersionConfigDiff_RollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
+				RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateAllAtOnce,
 				},
