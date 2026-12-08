@@ -1042,13 +1042,14 @@ func getScaleDeployments(
 			}
 
 			// At 0 replicas, a draining version has no pollers and will get stuck unless
-			// something wakes it up. If a scale-to-zero scaler (e.g. KEDA) manages it, leave it alone.
+			// something wakes it up. If a scale-from-zero scaler (e.g. KEDA) manages it, leave it alone.
 			if wdDepSpec.Replicas == nil && drainingScalesFromZero {
 				continue
 			}
 
 			// Otherwise scale it back up. If the controller manages the replicas, restore the
-			// spec's value. If a scaler manages them, set 1 so it can drain.
+			// spec's value. If a scaler manages them and does not scale from zero,
+			// set 1 so it can drain.
 			replicas := int32(1)
 			if wdDepSpec.Replicas != nil {
 				replicas = *wdDepSpec.Replicas

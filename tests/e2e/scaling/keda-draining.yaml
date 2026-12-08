@@ -40,14 +40,8 @@ tests:
     var:
       BUILD_ID:
         from: $.status.targetVersion.buildID
-
-  - name: find-v1-deployment
-    exec: kubectl -n e2e-scaling-keda get deployments -l temporal.io/build-id=$$BUILD_ID -o 'jsonpath={.items[0].metadata.name}'
-    require:
-      exit-code: 0
-    var:
       DEPLOYMENT:
-        from: stdout
+        from: $.status.targetVersion.deployment.name
 
   # Runs on v1, the current version, and is pinned to it from its first workflow task on.
   - name: start-pinned-workflow
@@ -68,13 +62,15 @@ tests:
     kube.apply: manifests/worker-v2.yaml
 
   - name: v1-is-draining
-    exec: kubectl -n e2e-scaling-keda get workerdeployment worker -o 'jsonpath={.status.deprecatedVersions[?(@.buildID=="$$BUILD_ID")].status}'
+    kube.get: workerdeployments/worker
     timeout: 3m
     retry:
       interval: 5s
     require:
-      out:
-        contains: Draining
+      matches:
+        status:
+          deprecatedVersions:
+            - status: Draining
 
   - name: v1-at-zero
     kube.get: deployments/$$DEPLOYMENT
@@ -94,10 +90,13 @@ tests:
   - name: v1-stays-at-zero
     wait:
       before: 90s
-    exec: kubectl -n e2e-scaling-keda get deployment $$DEPLOYMENT -o 'jsonpath=generation={.metadata.generation},replicas={.spec.replicas}'
+    kube.get: deployments/$$DEPLOYMENT
     require:
-      out:
-        contains: generation=$$GENERATION,replicas=0
+      matches:
+        metadata:
+          generation: $$GENERATION
+        spec:
+          replicas: 0
 
   - name: release-workflow
     exec: kubectl -n temporal exec deploy/temporal -- temporal workflow signal --workflow-id e2e-scaling-keda --name release
@@ -122,10 +121,12 @@ tests:
         contains: released
 
   - name: v1-is-drained
-    exec: kubectl -n e2e-scaling-keda get workerdeployment worker -o 'jsonpath={.status.deprecatedVersions[?(@.buildID=="$$BUILD_ID")].status}'
+    kube.get: workerdeployments/worker
     timeout: 3m
     retry:
       interval: 5s
     require:
-      out:
-        contains: Drained
+      matches:
+        status:
+          deprecatedVersions:
+            - status: Drained
