@@ -331,7 +331,11 @@ type WorkerDeploymentStatus struct {
 	// TargetVersion is the desired next version. If TargetVersion.Deployment is nil,
 	// then the controller should create it. If not nil, the controller should
 	// wait for it to become healthy and then move it to the CurrentVersion.
-	TargetVersion TargetWorkerDeploymentVersion `json:"targetVersion"`
+	// Optional so the status block can default to {} at admission (see the
+	// Status field on WorkerDeployment): until the first reconcile there is no
+	// target version to report. The controller writes it on every reconcile.
+	// +optional
+	TargetVersion TargetWorkerDeploymentVersion `json:"targetVersion,omitempty"`
 
 	// CurrentVersion is the version that is currently registered with
 	// Temporal as the current version of its worker deployment. This will be nil
@@ -376,7 +380,12 @@ type WorkerDeploymentStatus struct {
 	// ObservedGeneration is the .metadata.generation the controller last
 	// reconciled. Compare against .metadata.generation to tell whether the
 	// controller has caught up with the latest spec change.
+	// Defaults to 0 at admission: generic kstatus implementations (cli-utils
+	// status.Compute) read a resource with no observedGeneration and no
+	// conditions as Current, so a not-yet-reconciled WorkerDeployment must
+	// carry 0 here (behind .metadata.generation) to read as in progress.
 	// +optional
+	// +kubebuilder:default=0
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
@@ -686,7 +695,13 @@ type WorkerDeployment struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   WorkerDeploymentSpec   `json:"spec,omitempty"`
+	Spec WorkerDeploymentSpec `json:"spec,omitempty"`
+
+	// Status is defaulted at admission (rather than absent until the first
+	// reconcile) so generic kstatus implementations (cli-utils status.Compute)
+	// see a status block to compare against .metadata.generation and read a
+	// not-yet-reconciled WorkerDeployment as in progress instead of Current.
+	// +kubebuilder:default={}
 	Status WorkerDeploymentStatus `json:"status,omitempty"`
 }
 
