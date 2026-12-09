@@ -411,9 +411,18 @@ func isEmptyMap(v interface{}) bool {
 	return ok && len(m) == 0
 }
 
-// HasScaleTarget reports whether a WRT's raw template declares a scaleTargetRef, the
-// kind-agnostic signal for a resource that drives the versioned Deployment's replica
-// count. It searches the same spec subtree injectScaleTargetRefRecursive injects into
+// targetRefReplicaAutoscalerKinds lists the API group and kind of resources that name their
+// target in spec.targetRef, like a VerticalPodAutoscaler, but also drive the Deployment's
+// replica count, so they count as a scale target. Datadog's DatadogPodAutoscaler scales both
+// horizontally and vertically.
+var targetRefReplicaAutoscalerKinds = map[schema.GroupKind]bool{
+	{Group: "datadoghq.com", Kind: "DatadogPodAutoscaler"}: true,
+}
+
+// HasScaleTarget reports whether a WRT's raw template drives the versioned Deployment's replica
+// count. The kind-agnostic signal is a scaleTargetRef, searched in the same spec subtree
+// injectScaleTargetRefRecursive injects into. Kinds in targetRefReplicaAutoscalerKinds, which
+// take their target in spec.targetRef instead, always count.
 func HasScaleTarget(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
@@ -426,7 +435,18 @@ func HasScaleTarget(raw []byte) bool {
 	if !ok {
 		return false
 	}
-	return hasScaleTargetRef(spec)
+	if hasScaleTargetRef(spec) {
+		return true
+	}
+	apiVersion, ok := obj["apiVersion"].(string)
+	if !ok {
+		return false
+	}
+	kind, ok := obj["kind"].(string)
+	if !ok {
+		return false
+	}
+	return targetRefReplicaAutoscalerKinds[schema.FromAPIVersionAndKind(apiVersion, kind).GroupKind()]
 }
 
 // ScalesFromZero reports whether a WRT's raw template is a scaler that brings

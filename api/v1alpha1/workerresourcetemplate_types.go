@@ -61,6 +61,10 @@ type WorkerResourceTemplateSpec struct {
 	//     Injected to point at the versioned Deployment. Use this for HPAs, WPAs, and
 	//     other autoscaler CRDs that need a scale target.
 	//
+	//   spec.targetRef: {}
+	//     Injected at this exact path to point at the versioned Deployment. Use this for
+	//     VerticalPodAutoscalers and Datadog DatadogPodAutoscalers.
+	//
 	//   spec.selector.matchLabels: {}
 	//     Injected with the versioned Deployment's pod selector labels. Use this for
 	//     PodDisruptionBudgets and other resources that select pods.

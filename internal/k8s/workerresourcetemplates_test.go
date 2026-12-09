@@ -791,6 +791,69 @@ func TestRenderWorkerResourceTemplate_MetricTemplateVars(t *testing.T) {
 	assert.Equal(t, "http://prometheus:9090", promMD["serverAddress"])
 }
 
+// A DatadogPodAutoscaler takes its target in spec.targetRef and filters Datadog metrics with a
+// query string, so it relies on the targetRef injection and the per-version query tokens.
+func TestRenderWorkerResourceTemplate_DatadogPodAutoscaler(t *testing.T) {
+	const buildID = "abc123"
+	query := "avg:temporal_cloud_v1_approximate_backlog_count{temporal_worker_deployment_name:{{temporal_worker_deployment_name}},temporal_worker_build_id:{{temporal_worker_build_id}},temporal_namespace:{{temporal_namespace}}}"
+	raw := map[string]interface{}{
+		"apiVersion": "datadoghq.com/v1alpha2",
+		"kind":       "DatadogPodAutoscaler",
+		"spec": map[string]interface{}{
+			"targetRef":   map[string]interface{}{},
+			"owner":       "Local",
+			"constraints": map[string]interface{}{"minReplicas": float64(1), "maxReplicas": float64(10)},
+			"objectives": []interface{}{
+				map[string]interface{}{
+					"type": "CustomQuery",
+					"customQuery": map[string]interface{}{
+						"request": map[string]interface{}{
+							"queries": []interface{}{
+								map[string]interface{}{
+									"name":    "backlog",
+									"source":  "Metrics",
+									"metrics": map[string]interface{}{"query": query},
+								},
+							},
+						},
+						"value":  map[string]interface{}{"type": "AbsoluteValue", "absoluteValue": "10"},
+						"window": "5m",
+					},
+				},
+			},
+		},
+	}
+	rawBytes, err := json.Marshal(raw)
+	require.NoError(t, err)
+
+	wrt := &temporaliov1alpha1.WorkerResourceTemplate{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-dpa", Namespace: "default", UID: types.UID("wrt-uid-dpa")},
+		Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
+			WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: "my-worker"},
+			Template:            runtime.RawExtension{Raw: rawBytes},
+		},
+	}
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-worker-abc123", Namespace: "default"},
+	}
+
+	obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", false, []string{"DatadogPodAutoscaler"})
+	require.NoError(t, err)
+
+	spec := obj.Object["spec"].(map[string]interface{})
+	assert.Equal(t, map[string]interface{}{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"name":       "my-worker-abc123",
+	}, spec["targetRef"])
+	assert.Equal(t, "Local", spec["owner"])
+
+	objective := spec["objectives"].([]interface{})[0].(map[string]interface{})
+	request := objective["customQuery"].(map[string]interface{})["request"].(map[string]interface{})
+	metrics := request["queries"].([]interface{})[0].(map[string]interface{})["metrics"].(map[string]interface{})
+	assert.Equal(t, "avg:temporal_cloud_v1_approximate_backlog_count{temporal_worker_deployment_name:default_my-worker,temporal_worker_build_id:abc123,temporal_namespace:my-temporal-ns}", metrics["query"])
+}
+
 func TestRenderWorkerResourceTemplate_MetricTemplateVarsStripPrefix(t *testing.T) {
 	const buildID = "abc123"
 	query := `max(temporal_slot_utilization{worker_deployment_name="{{worker_deployment_name}}",worker_build_id="{{worker_build_id}}",namespace="{{namespace}}",temporal_namespace="{{temporal_namespace}}"})`
@@ -1049,6 +1112,30 @@ func TestHasScaleTarget(t *testing.T) {
 				"targetRef": {},
 				"updatePolicy": {"updateMode": "Initial"}
 			}
+		}`)
+		assert.False(t, HasScaleTarget(raw))
+	})
+
+	// A DatadogPodAutoscaler names its target in spec.targetRef like a VPA, but it drives
+	// replica count, so it is removed at sunset like an HPA.
+	t.Run("returns true for a DatadogPodAutoscaler", func(t *testing.T) {
+		raw := []byte(`{
+			"apiVersion": "datadoghq.com/v1alpha2",
+			"kind": "DatadogPodAutoscaler",
+			"spec": {
+				"targetRef": {},
+				"owner": "Local",
+				"constraints": {"minReplicas": 1, "maxReplicas": 10}
+			}
+		}`)
+		assert.True(t, HasScaleTarget(raw))
+	})
+
+	t.Run("returns false for a DatadogPodAutoscaler kind in another API group", func(t *testing.T) {
+		raw := []byte(`{
+			"apiVersion": "example.com/v1",
+			"kind": "DatadogPodAutoscaler",
+			"spec": {"targetRef": {}}
 		}`)
 		assert.False(t, HasScaleTarget(raw))
 	})

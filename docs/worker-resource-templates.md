@@ -34,7 +34,7 @@ The controller auto-injects the fields below when you set them to `{}` (empty ob
 
 `scaleTargetRef` injection is recursive and covers HPAs, WPAs, and other autoscaler CRDs.
 
-`spec.targetRef` covers VerticalPodAutoscalers, which name their target in `spec.targetRef` instead of `scaleTargetRef`.
+`spec.targetRef` covers VerticalPodAutoscalers and Datadog's DatadogPodAutoscaler, which name their target in `spec.targetRef` instead of `scaleTargetRef`.
 
 `spec.selector.matchLabels` uses `{}` as the opt-in sentinel — absent means no injection; `{}` means inject pod selector labels.
 
@@ -152,7 +152,7 @@ When an autoscaler such as an HPA or a KEDA ScaledObject manages replicas (`spec
 - **Cover `Draining` and `Drained` in another autoscaler template.** When an autoscaler manages replicas, the controller ignores `spec.drainingDeployment.replicas`. If a draining version is at 0 replicas, the controller scales it back up to 1 so it can finish draining, unless the template covering draining versions is configured to scale from zero (such as KEDA with `minReplicaCount: 0`). A version that loses its autoscaler keeps its last replica count until the sunset scale-down.
 - **Do not let two autoscaler templates select the same status.** Two autoscalers that target the same Deployment fight over its replica count.
 
-The controller removes the autoscaler copy of a version that it holds at zero replicas, even when a template lists the status of that version. Otherwise the autoscaler would scale the version up again. This applies to a Drained version after `sunset.scaledownDelay`, and to an Inactive version that is no longer the rollout target, for example because a newer build replaced it before its promotion.
+The controller removes the autoscaler copy of a version that it holds at zero replicas, even when a template lists the status of that version. Otherwise the autoscaler would scale the version up again. This applies to a Drained version after `sunset.scaledownDelay`, and to an Inactive version that is no longer the rollout target, for example because a newer build replaced it before its promotion. A template counts as an autoscaler when it has a `scaleTargetRef`, or when it is a DatadogPodAutoscaler. A VerticalPodAutoscaler does not change the replica count, so it is kept until the versioned Deployment is deleted.
 
 ## Resource naming
 
@@ -317,6 +317,62 @@ spec:
 ```
 
 See [Vertical scaling with VPA](scaling-recommendations.md#vertical-scaling-with-vpa) for the other update modes and which HPA and KEDA combinations are safe.
+
+## Example: DatadogPodAutoscaler per worker version
+
+> **Note:** The [Datadog Pod Autoscaler](https://docs.datadoghq.com/containers/autoscaling/) (`datadoghq.com/v1alpha2`) is installed and run by the Datadog Cluster Agent. The Temporal Worker Controller does not install it.
+
+DatadogPodAutoscaler is not in the default allowed list. Add it to `workerResourceTemplate.allowedResources` first:
+
+```yaml
+workerResourceTemplate:
+  allowedResources:
+    - kinds: ["HorizontalPodAutoscaler"]
+      apiGroups: ["autoscaling"]
+      resources: ["horizontalpodautoscalers"]
+    - kinds: ["DatadogPodAutoscaler"]
+      apiGroups: ["datadoghq.com"]
+      resources: ["datadogpodautoscalers"]
+```
+
+A DatadogPodAutoscaler names its target in `spec.targetRef`, so set it to `{}` for the controller to inject the versioned Deployment. Its metric objectives are Datadog query strings rather than label selectors, so scope them to one version with the [template variables](#template-variables):
+
+```yaml
+apiVersion: temporal.io/v1alpha1
+kind: WorkerResourceTemplate
+metadata:
+  name: my-worker-dpa
+  namespace: my-namespace
+spec:
+  workerDeploymentRef:
+    name: my-worker
+  template:
+    apiVersion: datadoghq.com/v1alpha2
+    kind: DatadogPodAutoscaler
+    spec:
+      # {} tells the controller to auto-inject the versioned Deployment reference.
+      targetRef: {}
+      owner: Local
+      constraints:
+        minReplicas: 1
+        maxReplicas: 10
+      objectives:
+        - type: CustomQuery
+          customQuery:
+            request:
+              queries:
+                - name: backlog
+                  source: Metrics
+                  metrics:
+                    # The tokens are replaced with this version's values in each rendered copy.
+                    query: "avg:temporal_cloud_v1_approximate_backlog_count{temporal_worker_deployment_name:{{temporal_worker_deployment_name}},temporal_worker_build_id:{{temporal_worker_build_id}}}"
+            value:
+              type: AbsoluteValue
+              absoluteValue: "10"
+            window: 5m
+```
+
+Use the metric name and tags that your Datadog account receives. Like an HPA, a DatadogPodAutoscaler drives the replica count, so the controller removes its copy of a version that it holds at zero replicas. See [examples/wrt-dpa.yaml](../examples/wrt-dpa.yaml) for a resource-based objective.
 
 ## Checking status
 
