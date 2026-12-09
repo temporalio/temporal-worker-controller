@@ -5,6 +5,40 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.16.0](https://github.com/temporalio/temporal-worker-controller/compare/v1.15.0...v1.16.0) - 2026-12-08
+
+### Features
+
+- **config:** add a controller-wide default rollback detection window ([#713](https://github.com/temporalio/temporal-worker-controller/pull/713)) ([`707b376`](https://github.com/temporalio/temporal-worker-controller/commit/707b3760dbfe89d0e6a65a7e6fb881afd4077a98))
+- **planner:** make the rollback-detection window configurable ([#709](https://github.com/temporalio/temporal-worker-controller/pull/709)) ([`b6e0c77`](https://github.com/temporalio/temporal-worker-controller/commit/b6e0c777439d2ff74c36c54656fcbcbdf52a277e))
+- Configurable webhook port and hostNetwork in helm ([#681](https://github.com/temporalio/temporal-worker-controller/pull/681)) ([`c257d25`](https://github.com/temporalio/temporal-worker-controller/commit/c257d256a5ebd09eb1f3d44c2b24839edab3b23a))
+
+### Bug Fixes
+
+- **planner:** leave draining versions at 0 for autoscalers that scale… ([#718](https://github.com/temporalio/temporal-worker-controller/pull/718)) ([`647d978`](https://github.com/temporalio/temporal-worker-controller/commit/647d9780142fe645ae96007f5b7425959421cba5))
+
+### Documentation
+
+- **changelog:** update changelog for v1.15.0 ([#707](https://github.com/temporalio/temporal-worker-controller/pull/707)) ([`e92dadd`](https://github.com/temporalio/temporal-worker-controller/commit/e92dadd8a5c0cc2fbeb06f91dbcb2d03f4b1aae7))
+
+### Tests
+
+- **webhook:** wait for RBAC grants to take effect in WRT webhook integration tests ([#719](https://github.com/temporalio/temporal-worker-controller/pull/719)) ([`cfdf364`](https://github.com/temporalio/temporal-worker-controller/commit/cfdf364f7e7c25914aacbeceffab1035469a237a))
+
+### Chores
+
+- **deps:** bump actions/create-github-app-token from 3.3.0 to 3.4.0 ([#714](https://github.com/temporalio/temporal-worker-controller/pull/714)) ([`9b5ec5a`](https://github.com/temporalio/temporal-worker-controller/commit/9b5ec5a15ec0d530893704d91042027aa779558c))
+- **deps:** bump actions/setup-go from 7.0.0 to 7.1.0 ([#715](https://github.com/temporalio/temporal-worker-controller/pull/715)) ([`4ab2674`](https://github.com/temporalio/temporal-worker-controller/commit/4ab2674f1bc7ae5f71acf2b4c0c72454b0292b45))
+
+### Other Changes
+
+- uplift Go and golang.org/x/net ([#716](https://github.com/temporalio/temporal-worker-controller/pull/716)) ([`c2fdad3`](https://github.com/temporalio/temporal-worker-controller/commit/c2fdad394b450d40b8e5516bbc00f5ec91d744d5))
+- Self-detect deprecated CRD kinds instead of probing in main ([#712](https://github.com/temporalio/temporal-worker-controller/pull/712)) ([`8b6c287`](https://github.com/temporalio/temporal-worker-controller/commit/8b6c2877ec0ef920329ebbb69e1bc822b72986aa))
+- Add WithControllerIdentity option to inject controller identity explicitly ([#711](https://github.com/temporalio/temporal-worker-controller/pull/711)) ([`e50ffef`](https://github.com/temporalio/temporal-worker-controller/commit/e50ffef3482d5d24cd8afcacfe07b08355531825))
+- Support WPA metricSelector matchLabels injection in WorkerResourceTemplates ([#710](https://github.com/temporalio/temporal-worker-controller/pull/710)) ([`3ed90e5`](https://github.com/temporalio/temporal-worker-controller/commit/3ed90e52991b2bfdda71fcd4d76bc84355f7db6f))
+- Replay WRT allowed-kinds validation at reconcile time ([#708](https://github.com/temporalio/temporal-worker-controller/pull/708)) ([`9fd471e`](https://github.com/temporalio/temporal-worker-controller/commit/9fd471ee73154cb8d5350b25d8881466456ad00d))
+- Bump chart version to 0.34.0 [skip ci] ([`4c97cfa`](https://github.com/temporalio/temporal-worker-controller/commit/4c97cfa7b5cc22f317d23e65ba72c5efc165b5a9))
+
 ## [1.15.0](https://github.com/temporalio/temporal-worker-controller/compare/v1.14.0...v1.15.0) - 2026-11-24
 
 ### Features
