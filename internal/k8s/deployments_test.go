@@ -1488,3 +1488,43 @@ func TestNewDeploymentWithOwnerRef_EnvConfigSDKCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestUpsertAndRemoveVolume(t *testing.T) {
+	user := corev1.Volume{Name: "user-data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+
+	volumes := k8s.UpsertVolume([]corev1.Volume{user}, k8s.TLSVolume("old-secret"))
+	require.Len(t, volumes, 2)
+	assert.Equal(t, k8s.TLSVolume("old-secret"), volumes[1])
+
+	// Upserting an existing name replaces it in place rather than appending.
+	volumes = k8s.UpsertVolume(volumes, k8s.TLSVolume("new-secret"))
+	require.Len(t, volumes, 2)
+	assert.Equal(t, "new-secret", volumes[1].Secret.SecretName)
+
+	volumes = k8s.RemoveVolume(volumes, k8s.TemporalTLSVolumeName)
+	assert.Equal(t, []corev1.Volume{user}, volumes)
+
+	// Removing a missing name is a no-op.
+	assert.Equal(t, []corev1.Volume{user}, k8s.RemoveVolume(volumes, k8s.TemporalTLSCAVolumeName))
+}
+
+func TestUpsertAndRemoveVolumeMount(t *testing.T) {
+	user := corev1.VolumeMount{Name: "user-data", MountPath: "/data"}
+
+	stale := corev1.VolumeMount{Name: k8s.TemporalSATokenVolumeName, MountPath: "/wrong"}
+	mounts := k8s.UpsertVolumeMount([]corev1.VolumeMount{user, stale}, k8s.SATokenVolumeMount())
+	require.Len(t, mounts, 2)
+	assert.Equal(t, corev1.VolumeMount{
+		Name:      k8s.TemporalSATokenVolumeName,
+		MountPath: k8s.TemporalSATokenMountPath,
+		ReadOnly:  true,
+	}, mounts[1])
+
+	mounts = k8s.UpsertVolumeMount(mounts, k8s.TLSCAVolumeMount())
+	require.Len(t, mounts, 3)
+	assert.Equal(t, k8s.TemporalTLSCAMountPath, mounts[2].MountPath)
+
+	mounts = k8s.RemoveVolumeMount(mounts, k8s.TemporalSATokenVolumeName)
+	mounts = k8s.RemoveVolumeMount(mounts, k8s.TemporalTLSCAVolumeName)
+	assert.Equal(t, []corev1.VolumeMount{user}, mounts)
+}

@@ -516,20 +516,10 @@ func ApplyControllerPodSpecModifications(
 					Value: TemporalTLSClientCertPath,
 				},
 			)
-			container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-				Name:      TemporalTLSVolumeName,
-				MountPath: TemporalTLSMountPath,
-			})
+			container.VolumeMounts = append(container.VolumeMounts, TLSVolumeMount())
 			podSpec.Containers[i] = container
 		}
-		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-			Name: TemporalTLSVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: connection.MutualTLSSecretRef.Name,
-				},
-			},
-		})
+		podSpec.Volumes = append(podSpec.Volumes, TLSVolume(connection.MutualTLSSecretRef.Name))
 	case temporaliov1alpha1.AuthModeAPIKey:
 		for i, container := range podSpec.Containers {
 			container.Env = append(container.Env,
@@ -555,11 +545,7 @@ func ApplyControllerPodSpecModifications(
 				Name:  EnvTemporalAPIKeyFile,
 				Value: TemporalSATokenPath,
 			})
-			container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-				Name:      TemporalSATokenVolumeName,
-				MountPath: TemporalSATokenMountPath,
-				ReadOnly:  true,
-			})
+			container.VolumeMounts = append(container.VolumeMounts, SATokenVolumeMount())
 			podSpec.Containers[i] = container
 		}
 		podSpec.Volumes = append(podSpec.Volumes, ServiceAccountTokenVolume(connection.ServiceAccountToken))
@@ -584,20 +570,10 @@ func ApplyControllerPodSpecModifications(
 					Value: TemporalTLSCACertPath,
 				},
 			)
-			container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-				Name:      TemporalTLSCAVolumeName,
-				MountPath: TemporalTLSCAMountPath,
-			})
+			container.VolumeMounts = append(container.VolumeMounts, TLSCAVolumeMount())
 			podSpec.Containers[i] = container
 		}
-		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-			Name: TemporalTLSCAVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: caCertSecretName,
-				},
-			},
-		})
+		podSpec.Volumes = append(podSpec.Volumes, TLSCAVolume(caCertSecretName))
 	}
 }
 
@@ -629,149 +605,64 @@ func ServiceAccountTokenVolume(auth *temporaliov1alpha1.ServiceAccountTokenAuth)
 	}
 }
 
-// EnsureSATokenVolume adds the projected ServiceAccount token volume or replaces it.
-func EnsureSATokenVolume(volumes []corev1.Volume, auth *temporaliov1alpha1.ServiceAccountTokenAuth) []corev1.Volume {
-	desired := ServiceAccountTokenVolume(auth)
-	for i := range volumes {
-		if volumes[i].Name == TemporalSATokenVolumeName {
-			volumes[i].VolumeSource = desired.VolumeSource
-			return volumes
-		}
-	}
-	return append(volumes, desired)
+// TLSVolume is the mTLS client cert/key secret volume.
+func TLSVolume(secretName string) corev1.Volume {
+	return secretVolume(TemporalTLSVolumeName, secretName)
 }
 
-// RemoveSATokenVolume removes the projected ServiceAccount token volume if present.
-func RemoveSATokenVolume(volumes []corev1.Volume) []corev1.Volume {
-	for i := range volumes {
-		if volumes[i].Name == TemporalSATokenVolumeName {
-			return slices.Delete(volumes, i, i+1)
-		}
-	}
-	return volumes
+// TLSVolumeMount mounts TLSVolume into a worker container.
+func TLSVolumeMount() corev1.VolumeMount {
+	return corev1.VolumeMount{Name: TemporalTLSVolumeName, MountPath: TemporalTLSMountPath}
 }
 
-// EnsureSATokenVolumeMount adds the projected ServiceAccount token mount, or fixes its path.
-func EnsureSATokenVolumeMount(mounts []corev1.VolumeMount) []corev1.VolumeMount {
-	for i := range mounts {
-		if mounts[i].Name == TemporalSATokenVolumeName {
-			mounts[i].MountPath = TemporalSATokenMountPath
-			mounts[i].ReadOnly = true
-			return mounts
-		}
-	}
-	return append(mounts, corev1.VolumeMount{
-		Name:      TemporalSATokenVolumeName,
-		MountPath: TemporalSATokenMountPath,
-		ReadOnly:  true,
-	})
+// TLSCAVolume is the private-CA secret volume.
+func TLSCAVolume(secretName string) corev1.Volume {
+	return secretVolume(TemporalTLSCAVolumeName, secretName)
 }
 
-// RemoveSATokenVolumeMount removes the projected ServiceAccount token mount if present.
-func RemoveSATokenVolumeMount(mounts []corev1.VolumeMount) []corev1.VolumeMount {
-	for i := range mounts {
-		if mounts[i].Name == TemporalSATokenVolumeName {
-			return slices.Delete(mounts, i, i+1)
-		}
-	}
-	return mounts
+// TLSCAVolumeMount mounts TLSCAVolume into a worker container.
+func TLSCAVolumeMount() corev1.VolumeMount {
+	return corev1.VolumeMount{Name: TemporalTLSCAVolumeName, MountPath: TemporalTLSCAMountPath}
 }
 
-// EnsureTLSVolume adds the mTLS client cert/key secret volume or updates its secret name if
-// present.
-func EnsureTLSVolume(volumes []corev1.Volume, secretName string) []corev1.Volume {
-	for i := range volumes {
-		if volumes[i].Name == TemporalTLSVolumeName {
-			volumes[i].VolumeSource = corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: secretName},
-			}
-			return volumes
-		}
-	}
-	return append(volumes, corev1.Volume{
-		Name:         TemporalTLSVolumeName,
+// SATokenVolumeMount mounts ServiceAccountTokenVolume into a worker container.
+func SATokenVolumeMount() corev1.VolumeMount {
+	return corev1.VolumeMount{Name: TemporalSATokenVolumeName, MountPath: TemporalSATokenMountPath, ReadOnly: true}
+}
+
+func secretVolume(name, secretName string) corev1.Volume {
+	return corev1.Volume{
+		Name:         name,
 		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}},
-	})
+	}
 }
 
-// RemoveTLSVolume removes the mTLS client cert/key secret volume if present.
-func RemoveTLSVolume(volumes []corev1.Volume) []corev1.Volume {
-	for i := range volumes {
-		if volumes[i].Name == TemporalTLSVolumeName {
-			return slices.Delete(volumes, i, i+1)
-		}
-	}
-	return volumes
+// UpsertVolume replaces the volume with desired's name, or appends desired if none exists.
+func UpsertVolume(volumes []corev1.Volume, desired corev1.Volume) []corev1.Volume {
+	return upsertByName(volumes, desired, func(v corev1.Volume) string { return v.Name })
 }
 
-// EnsureTLSVolumeMount adds the mTLS client cert/key mount to a container, or fixes its path
-// if present.
-func EnsureTLSVolumeMount(mounts []corev1.VolumeMount) []corev1.VolumeMount {
-	for i := range mounts {
-		if mounts[i].Name == TemporalTLSVolumeName {
-			mounts[i].MountPath = TemporalTLSMountPath
-			return mounts
-		}
-	}
-	return append(mounts, corev1.VolumeMount{Name: TemporalTLSVolumeName, MountPath: TemporalTLSMountPath})
+// RemoveVolume removes the volume with the given name, if present.
+func RemoveVolume(volumes []corev1.Volume, name string) []corev1.Volume {
+	return slices.DeleteFunc(volumes, func(v corev1.Volume) bool { return v.Name == name })
 }
 
-// RemoveTLSVolumeMount removes the mTLS client cert/key mount from a container if present.
-func RemoveTLSVolumeMount(mounts []corev1.VolumeMount) []corev1.VolumeMount {
-	for i := range mounts {
-		if mounts[i].Name == TemporalTLSVolumeName {
-			return slices.Delete(mounts, i, i+1)
-		}
-	}
-	return mounts
+// UpsertVolumeMount replaces the mount with desired's name, or appends desired if none exists.
+func UpsertVolumeMount(mounts []corev1.VolumeMount, desired corev1.VolumeMount) []corev1.VolumeMount {
+	return upsertByName(mounts, desired, func(m corev1.VolumeMount) string { return m.Name })
 }
 
-// EnsureTLSCAVolume adds the private-CA secret volume or updates its secret name if present.
-func EnsureTLSCAVolume(volumes []corev1.Volume, secretName string) []corev1.Volume {
-	for i := range volumes {
-		if volumes[i].Name == TemporalTLSCAVolumeName {
-			volumes[i].VolumeSource = corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: secretName},
-			}
-			return volumes
-		}
-	}
-	return append(volumes, corev1.Volume{
-		Name:         TemporalTLSCAVolumeName,
-		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}},
-	})
+// RemoveVolumeMount removes the mount with the given name, if present.
+func RemoveVolumeMount(mounts []corev1.VolumeMount, name string) []corev1.VolumeMount {
+	return slices.DeleteFunc(mounts, func(m corev1.VolumeMount) bool { return m.Name == name })
 }
 
-// RemoveTLSCAVolume removes the private-CA secret volume if present.
-func RemoveTLSCAVolume(volumes []corev1.Volume) []corev1.Volume {
-	for i := range volumes {
-		if volumes[i].Name == TemporalTLSCAVolumeName {
-			return slices.Delete(volumes, i, i+1)
-		}
+func upsertByName[T any](items []T, desired T, name func(T) string) []T {
+	if i := slices.IndexFunc(items, func(item T) bool { return name(item) == name(desired) }); i >= 0 {
+		items[i] = desired
+		return items
 	}
-	return volumes
-}
-
-// EnsureTLSCAVolumeMount adds the private-CA mount to a container, or fixes its path if
-// present.
-func EnsureTLSCAVolumeMount(mounts []corev1.VolumeMount) []corev1.VolumeMount {
-	for i := range mounts {
-		if mounts[i].Name == TemporalTLSCAVolumeName {
-			mounts[i].MountPath = TemporalTLSCAMountPath
-			return mounts
-		}
-	}
-	return append(mounts, corev1.VolumeMount{Name: TemporalTLSCAVolumeName, MountPath: TemporalTLSCAMountPath})
-}
-
-// RemoveTLSCAVolumeMount removes the private-CA mount from a container if present.
-func RemoveTLSCAVolumeMount(mounts []corev1.VolumeMount) []corev1.VolumeMount {
-	for i := range mounts {
-		if mounts[i].Name == TemporalTLSCAVolumeName {
-			return slices.Delete(mounts, i, i+1)
-		}
-	}
-	return mounts
+	return append(items, desired)
 }
 
 func NewDeploymentWithControllerRef(
