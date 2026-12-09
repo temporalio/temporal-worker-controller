@@ -12,9 +12,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -520,6 +524,240 @@ func TestFetchAPIKey_CredentialClosureReadsLiveSecret(t *testing.T) {
 	token, err = cp.fetchAPIKeyFromSecret(context.Background(), "api-key-secret", "test-ns", "apikey")
 	require.NoError(t, err)
 	assert.Equal(t, "rotated-key", token)
+}
+
+func TestReadServiceAccountToken_Rotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte(" first-token \n"), 0o600))
+
+	token, err := readServiceAccountToken(path)
+	require.NoError(t, err)
+	assert.Equal(t, "first-token", token)
+
+	require.NoError(t, os.WriteFile(path, []byte("second-token"), 0o600))
+	token, err = readServiceAccountToken(path)
+	require.NoError(t, err)
+	assert.Equal(t, "second-token", token)
+}
+
+func TestFetchServiceAccountToken_MissingOrEmptyFile(t *testing.T) {
+	cp := newTestPool()
+	cp.ServiceAccountTokenPath = filepath.Join(t.TempDir(), "missing")
+	_, err := cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
+	}, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read service account token file")
+
+	path := filepath.Join(t.TempDir(), "empty")
+	require.NoError(t, os.WriteFile(path, []byte(" \n"), 0o600))
+	_, err = readServiceAccountToken(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "empty")
+}
+
+func TestServiceAccountTokenPathForEndpoint(t *testing.T) {
+	cp := newTestPool()
+	const east = "east.example.com:7233"
+	const west = "dns:///west.example.com:7233"
+	const other = "other.example.com:7233"
+	path, err := cp.serviceAccountTokenPath(east)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultServiceAccountTokenPath, path)
+
+	dir := t.TempDir()
+	eastPath := filepath.Join(dir, "east")
+	westPath := filepath.Join(dir, "west")
+	sharedPath := filepath.Join(dir, "shared")
+	require.NoError(t, os.WriteFile(eastPath, []byte("east-token"), 0o600))
+	require.NoError(t, os.WriteFile(westPath, []byte("west-token"), 0o600))
+	require.NoError(t, os.WriteFile(sharedPath, []byte("shared-token"), 0o600))
+	cp.ServiceAccountTokenPathsByHost = map[string]string{east: eastPath, west: westPath}
+
+	_, err = cp.serviceAccountTokenPath(other)
+	require.ErrorContains(t, err, other)
+	cp.ServiceAccountTokenPath = sharedPath
+
+	for _, test := range []struct{ hostPort, token string }{
+		{east, "east-token"},
+		{west, "west-token"},
+		{other, "shared-token"},
+	} {
+		path, err := cp.serviceAccountTokenPath(test.hostPort)
+		require.NoError(t, err)
+		token, err := readServiceAccountToken(path)
+		require.NoError(t, err)
+		assert.Equal(t, test.token, token)
+	}
+
+	require.NoError(t, os.Remove(eastPath))
+	_, err = cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{HostPort: east}, nil)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, eastPath)
+}
+
+func TestFetchServiceAccountToken_SetsCredentialsAndTLS(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("sa-token"), 0o600))
+	cp := newTestPool()
+	cp.ServiceAccountTokenPath = path
+
+	a, err := cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{
+		HostPort: "localhost:7233",
+		TLS:      &temporaliov1alpha1.ConnectionTLSConfig{ServerName: "temporal.internal"},
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{
+			Audience: "temporal",
+		},
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, temporaliov1alpha1.AuthModeServiceAccountToken, a.mode)
+	assert.NotNil(t, a.credentials)
+	require.NotNil(t, a.tls)
+	assert.Equal(t, "temporal.internal", a.tls.ServerName)
+	assert.Nil(t, a.tls.RootCAs)
+}
+
+func TestServiceAccountTokenSource_CachesUntilRefresh(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenPath = filepath.Join(t.TempDir(), "unused")
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		return testJWT(now, now+1000), nil
+	}
+
+	spec := temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
+	}
+	_, err := cp.fetchClientUsingServiceAccountToken(context.Background(), spec, nil)
+	require.NoError(t, err)
+	_, err = cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+
+	_, err = cp.tokenFromSource(context.Background(), "other")
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+}
+
+func TestServiceAccountTokenSource_RefreshesAfterMostOfLifetime(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		// 80% of this lifetime is already behind us.
+		return testJWT(now-90, now+10), nil
+	}
+
+	_, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	_, err = cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+}
+
+func TestServiceAccountTokenSource_KeepsTokenWhenRefreshFails(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		if calls == 1 {
+			// Past the refresh point, still unexpired.
+			return testJWT(now-90, now+10), nil
+		}
+		return "", errors.New("issuer unavailable")
+	}
+
+	token, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	again, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	assert.Equal(t, token, again)
+	assert.Equal(t, 2, calls)
+}
+
+func TestServiceAccountTokenSource_ErrorWhenCachedTokenExpired(t *testing.T) {
+	now := time.Now().Unix()
+	var calls int
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		calls++
+		if calls == 1 {
+			return testJWT(now-100, now-1), nil
+		}
+		return "", errors.New("issuer unavailable")
+	}
+
+	_, err := cp.tokenFromSource(context.Background(), "temporal")
+	require.NoError(t, err)
+	_, err = cp.tokenFromSource(context.Background(), "temporal")
+	require.ErrorContains(t, err, "issuer unavailable")
+	assert.Equal(t, 2, calls)
+}
+
+func TestCreateKey_IncludesServiceAccountTokenAudience(t *testing.T) {
+	cp := newTestPool()
+	spec := func(audience string) temporaliov1alpha1.ConnectionSpec {
+		s := temporaliov1alpha1.ConnectionSpec{HostPort: "temporal.example:7233"}
+		if audience != "" {
+			s.ServiceAccountToken = &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: audience}
+		}
+		return s
+	}
+	east := cp.createKey(spec("east"), "default")
+	west := cp.createKey(spec("west"), "default")
+	assert.NotEqual(t, east, west)
+	assert.Equal(t, "east", east.ServiceAccountTokenAudience)
+	assert.Empty(t, cp.createKey(spec(""), "default").ServiceAccountTokenAudience)
+}
+
+func TestServiceAccountTokenSource_Error(t *testing.T) {
+	cp := newTestPool()
+	cp.ServiceAccountTokenSource = func(context.Context, string) (string, error) {
+		return "", errors.New("issuer unavailable")
+	}
+	_, err := cp.fetchClientUsingServiceAccountToken(context.Background(), temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
+	}, nil)
+	require.ErrorContains(t, err, "issuer unavailable")
+}
+
+func testJWT(iat, exp int64) string {
+	header := "e30" // {}
+	payload := base64.RawURLEncoding.EncodeToString([]byte(
+		`{"iat":` + strconv.FormatInt(iat, 10) + `,"exp":` + strconv.FormatInt(exp, 10) + `}`,
+	))
+	return header + "." + payload + ".sig"
+}
+
+func TestServiceAccountToken_SkipsCheckHealth(t *testing.T) {
+	mock := &mockSDKClient{}
+	cp := newTestPool()
+	auth := clientAuth{mode: temporaliov1alpha1.AuthModeServiceAccountToken}
+	require.NoError(t, cp.healthCheck(mock, auth))
+	assert.False(t, mock.checkHealthCalled)
+}
+
+func TestConnectionSpec_ServiceAccountTokenValidate(t *testing.T) {
+	spec := temporaliov1alpha1.ConnectionSpec{
+		HostPort:            "localhost:7233",
+		ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{},
+	}
+	require.Error(t, spec.Validate())
+	assert.Equal(t, temporaliov1alpha1.AuthModeServiceAccountToken, spec.AuthMode())
+
+	spec.ServiceAccountToken.Audience = "temporal"
+	require.NoError(t, spec.Validate())
+
+	tooSmall := int64(10)
+	spec.ServiceAccountToken.ExpirationSeconds = &tooSmall
+	require.Error(t, spec.Validate())
 }
 
 // ─── Tests: ParseClientSecret ─────────────────────────────────────────────────

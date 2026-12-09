@@ -29,6 +29,9 @@ type CachedClient = clientpool.CachedClient
 // dialing, and health check. The pool caches the returned CachedClient.
 type CreateClientFunc = clientpool.CreateClientFunc
 
+// ServiceAccountTokenSource returns a controller bearer token for a Connection audience.
+type ServiceAccountTokenSource = clientpool.ServiceAccountTokenSource
+
 // CustomizeClientOptionsFunc mutates SDK client options before dialing. It only applies to
 // the default client-creation path (WithDefaultClient).
 type CustomizeClientOptionsFunc func(sdkclient.Options) sdkclient.Options
@@ -45,11 +48,17 @@ var (
 	WithDisableDeprecatedTWD                       = config.WithDisableDeprecatedTWD
 	WithDisableRecoverPanic                        = config.WithDisableRecoverPanic
 	WithDisableClusterConnections                  = config.WithDisableClusterConnections
+	WithServiceAccountTokenPath                    = config.WithServiceAccountTokenPath
+	WithServiceAccountTokenPathsByHost             = config.WithServiceAccountTokenPathsByHost
+	WithServiceAccountTokenSource                  = config.WithServiceAccountTokenSource
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 	WithControllerIdentity                         = config.WithControllerIdentity
 	WithDefaultRollbackDetectionWindow             = config.WithDefaultRollbackDetectionWindow
 )
+
+// DefaultServiceAccountTokenPath is the projected token kubelet mounts on the controller pod.
+const DefaultServiceAccountTokenPath = clientpool.DefaultServiceAccountTokenPath
 
 // New returns a Controller wired with the given manager, or an
 // error if the options are misconfigured (e.g. both WithCreateClient and WithDefaultClient).
@@ -70,6 +79,9 @@ func New(mgr ctrl.Manager, opts ...Option) (*Controller, error) {
 			config.IdentityEnvKey, config.IdentitySuffixEnvKey)
 	}
 	pool := clientpool.New(cfg.PoolLogger, mgr.GetClient(), cfg.CustomClientOptions)
+	pool.ServiceAccountTokenPath = cfg.ServiceAccountTokenPath
+	pool.ServiceAccountTokenPathsByHost = cfg.ServiceAccountTokenPathsByHost
+	pool.ServiceAccountTokenSource = cfg.ServiceAccountTokenSource
 	if cfg.CreateClient != nil {
 		pool.CreateClientFn = cfg.CreateClient
 	}

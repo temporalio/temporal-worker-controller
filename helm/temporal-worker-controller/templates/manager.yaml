@@ -1,3 +1,7 @@
+{{- $connection := .Values.connection | default dict -}}
+{{- $connectionToken := $connection.serviceAccountToken | default dict -}}
+{{- $connectionTokenMountPath := $connectionToken.mountPath | default "/var/run/secrets/temporal.io/serviceaccount" -}}
+{{- $connectionTokenEndpoints := $connectionToken.endpoints | default list -}}
 {{- if .Values.namespace.create -}}
 apiVersion: v1
 kind: Namespace
@@ -127,6 +131,17 @@ spec:
         - "--webhook-port={{ .Values.webhook.port }}"
         {{- end }}
         - "--health-probe-bind-address=:{{ .Values.metrics.healthPort }}"
+        {{- if $connectionToken.audience }}
+        - {{ printf "--service-account-token-path=%s/token" $connectionTokenMountPath | quote }}
+        {{- end }}
+        {{- $configuredEndpoints := dict }}
+        {{- range $index, $endpoint := $connectionTokenEndpoints }}
+        {{- if hasKey $configuredEndpoints $endpoint.hostPort }}
+        {{- fail (printf "duplicate connection.serviceAccountToken.endpoints hostPort %q" $endpoint.hostPort) }}
+        {{- end }}
+        {{- $_ := set $configuredEndpoints $endpoint.hostPort true }}
+        - {{ printf "--service-account-token-path-for-host=%s=%s/token-%d" $endpoint.hostPort $connectionTokenMountPath $index | quote }}
+        {{- end }}
         ports:
           - containerPort: {{ .Values.webhook.port }}
             name: webhook-server
@@ -140,6 +155,11 @@ spec:
           - mountPath: {{ .Values.webhook.certDir }}
             name: cert
             readOnly: true
+          {{- if or $connectionToken.audience $connectionTokenEndpoints }}
+          - name: temporal-sa-token
+            mountPath: {{ $connectionTokenMountPath | quote }}
+            readOnly: true
+          {{- end }}
         {{- with .Values.extraVolumeMounts }}
           {{- toYaml . | nindent 10 }}
         {{- end }}
@@ -214,6 +234,23 @@ spec:
           secret:
             defaultMode: 420
             secretName: {{ .Values.webhook.certSecretName }}
+        {{- if or $connectionToken.audience $connectionTokenEndpoints }}
+        - name: temporal-sa-token
+          projected:
+            sources:
+              {{- if $connectionToken.audience }}
+              - serviceAccountToken:
+                  audience: {{ $connectionToken.audience | quote }}
+                  expirationSeconds: {{ $connectionToken.expirationSeconds }}
+                  path: token
+              {{- end }}
+              {{- range $index, $endpoint := $connectionTokenEndpoints }}
+              - serviceAccountToken:
+                  audience: {{ $endpoint.audience | quote }}
+                  expirationSeconds: {{ $connectionToken.expirationSeconds }}
+                  path: token-{{ $index }}
+              {{- end }}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

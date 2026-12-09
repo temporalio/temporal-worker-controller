@@ -6,6 +6,7 @@ package config
 
 import (
 	"log/slog"
+	"maps"
 	"os"
 	"time"
 
@@ -61,6 +62,14 @@ type Config struct {
 	// controller-managed external metric matchLabels in rendered
 	// WorkerResourceTemplates.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
+	// ServiceAccountTokenPath is the shared token file for endpoints without
+	// an explicit entry in ServiceAccountTokenPathsByHost.
+	ServiceAccountTokenPath string
+	// ServiceAccountTokenPathsByHost maps exact spec.hostPort values to token files.
+	ServiceAccountTokenPathsByHost map[string]string
+	// ServiceAccountTokenSource, when set, supplies controller bearer tokens by
+	// Connection audience. File settings are not used.
+	ServiceAccountTokenSource clientpool.ServiceAccountTokenSource
 	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate
 	// objects; an empty list rejects every kind.
 	WRTAllowedKinds []string
@@ -170,6 +179,35 @@ func WithDisableClusterConnections(disable bool) Option {
 func WithDisableRecoverPanic(disable bool) Option {
 	return func(c *Config) {
 		c.DisableRecoverPanic = disable
+	}
+}
+
+// WithServiceAccountTokenPath sets the shared token file for endpoints without
+// an endpoint-specific token file. When neither option is configured, the
+// controller uses the pod's default projected token. Ignored when
+// WithServiceAccountTokenSource is set.
+func WithServiceAccountTokenPath(path string) Option {
+	return func(c *Config) {
+		c.ServiceAccountTokenPath = path
+	}
+}
+
+// WithServiceAccountTokenPathsByHost sets token files keyed by exact spec.hostPort
+// values. If the map is nonempty, unlisted endpoints require a shared token file.
+// Ignored when WithServiceAccountTokenSource is set.
+func WithServiceAccountTokenPathsByHost(paths map[string]string) Option {
+	return func(c *Config) {
+		c.ServiceAccountTokenPathsByHost = maps.Clone(paths)
+	}
+}
+
+// WithServiceAccountTokenSource supplies controller bearer tokens for each
+// Connection audience. The pool caches a token per audience and calls the
+// function again after 80% of that token's lifetime. When unset, the controller
+// reads token files instead.
+func WithServiceAccountTokenSource(source clientpool.ServiceAccountTokenSource) Option {
+	return func(c *Config) {
+		c.ServiceAccountTokenSource = source
 	}
 }
 
