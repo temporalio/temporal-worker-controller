@@ -421,8 +421,8 @@ var targetRefReplicaAutoscalerKinds = map[schema.GroupKind]bool{
 
 // HasScaleTarget reports whether a WRT's raw template drives the versioned Deployment's replica
 // count. The kind-agnostic signal is a scaleTargetRef, searched in the same spec subtree
-// injectScaleTargetRefRecursive injects into. Kinds in targetRefReplicaAutoscalerKinds, which
-// take their target in spec.targetRef instead, always count.
+// injectScaleTargetRefRecursive injects into. Kinds in targetRefReplicaAutoscalerKinds take their
+// target in spec.targetRef instead, and count when it is present, the same opt-in as scaleTargetRef.
 func HasScaleTarget(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
@@ -437,6 +437,9 @@ func HasScaleTarget(raw []byte) bool {
 	}
 	if hasScaleTargetRef(spec) {
 		return true
+	}
+	if _, hasTargetRef := spec["targetRef"]; !hasTargetRef {
+		return false
 	}
 	apiVersion, ok := obj["apiVersion"].(string)
 	if !ok {

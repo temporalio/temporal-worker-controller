@@ -1131,6 +1131,18 @@ func TestHasScaleTarget(t *testing.T) {
 		assert.True(t, HasScaleTarget(raw))
 	})
 
+	t.Run("returns false for a DatadogPodAutoscaler that did not opt in", func(t *testing.T) {
+		raw := []byte(`{
+			"apiVersion": "datadoghq.com/v1alpha2",
+			"kind": "DatadogPodAutoscaler",
+			"spec": {
+				"owner": "Local",
+				"constraints": {"minReplicas": 1, "maxReplicas": 10}
+			}
+		}`)
+		assert.False(t, HasScaleTarget(raw))
+	})
+
 	t.Run("returns false for a DatadogPodAutoscaler kind in another API group", func(t *testing.T) {
 		raw := []byte(`{
 			"apiVersion": "example.com/v1",
