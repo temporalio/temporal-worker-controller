@@ -97,7 +97,18 @@ var _ = Describe("WorkerDeployment kstatus defaulting", func() {
 
 		By("after the child Deployment is rolled out and reconciled")
 		writeStatus(key, temporaliov1alpha1.VersionStatusCurrent)
-		st, msg = kstatusVerdict(fetchUnstructured(key))
+		rolledOut := fetchUnstructured(key)
+		st, msg = kstatusVerdict(rolledOut)
 		Expect(st).To(Equal(kstatus.CurrentStatus), "kstatus said: %s", msg)
+
+		// targetVersion is optional only so a fresh CR's empty status validates
+		// against the schema; once the controller has reconciled it must be set.
+		observed, _, err = unstructured.NestedInt64(rolledOut.Object, "status", "observedGeneration")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(observed).To(BeNumerically(">", int64(0)))
+		buildID, found, err := unstructured.NestedString(rolledOut.Object, "status", "targetVersion", "buildID")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue(), "status.targetVersion must be set once the controller has reconciled")
+		Expect(buildID).To(Equal("test-build"))
 	})
 })
