@@ -331,9 +331,8 @@ type WorkerDeploymentStatus struct {
 	// TargetVersion is the desired next version. If TargetVersion.Deployment is nil,
 	// then the controller should create it. If not nil, the controller should
 	// wait for it to become healthy and then move it to the CurrentVersion.
-	// Optional so the status block can default to {} at admission (see the
-	// Status field on WorkerDeployment): until the first reconcile there is no
-	// target version to report. The controller writes it on every reconcile.
+	// Optional: written by the controller, so it is absent until the first
+	// reconcile.
 	// +optional
 	TargetVersion TargetWorkerDeploymentVersion `json:"targetVersion,omitempty"`
 
@@ -380,10 +379,8 @@ type WorkerDeploymentStatus struct {
 	// ObservedGeneration is the .metadata.generation the controller last
 	// reconciled. Compare against .metadata.generation to tell whether the
 	// controller has caught up with the latest spec change.
-	// Defaults to 0 at admission: generic kstatus implementations (cli-utils
-	// status.Compute) read a resource with no observedGeneration and no
-	// conditions as Current, so a not-yet-reconciled WorkerDeployment must
-	// carry 0 here (behind .metadata.generation) to read as in progress.
+	// Defaults to 0 at admission so generic kstatus waiters read a fresh
+	// WorkerDeployment as in progress.
 	// +optional
 	// +kubebuilder:default=0
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -697,10 +694,8 @@ type WorkerDeployment struct {
 
 	Spec WorkerDeploymentSpec `json:"spec,omitempty"`
 
-	// Status is defaulted at admission (rather than absent until the first
-	// reconcile) so generic kstatus implementations (cli-utils status.Compute)
-	// see a status block to compare against .metadata.generation and read a
-	// not-yet-reconciled WorkerDeployment as in progress instead of Current.
+	// Defaulted to {} at admission so generic kstatus waiters read a
+	// not-yet-reconciled WorkerDeployment as in progress.
 	// +kubebuilder:default={}
 	Status WorkerDeploymentStatus `json:"status,omitempty"`
 }
