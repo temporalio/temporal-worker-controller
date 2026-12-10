@@ -323,6 +323,8 @@ const (
 )
 
 // WorkerDeploymentStatus defines the observed state of WorkerDeployment
+// A reconciled status (observedGeneration > 0) must set targetVersion.
+// +kubebuilder:validation:XValidation:rule="!has(self.observedGeneration) || self.observedGeneration == 0 || has(self.targetVersion)",message="targetVersion must be set once observedGeneration is not 0"
 type WorkerDeploymentStatus struct {
 	// Remember, status should be able to be reconstituted from the state of the world,
 	// so it's generally not a good idea to read from the status of the root object.

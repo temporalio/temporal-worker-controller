@@ -8178,6 +8178,10 @@ spec:
                 minimum: 0
                 type: integer
             type: object
+            x-kubernetes-validations:
+            - message: targetVersion must be set once observedGeneration is not 0
+              rule: '!has(self.observedGeneration) || self.observedGeneration == 0
+                || has(self.targetVersion)'
         type: object
         x-kubernetes-validations:
         - message: name cannot be more than 63 characters

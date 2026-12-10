@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	kstatus "sigs.k8s.io/cli-utils/pkg/kstatus/status"
@@ -91,5 +92,11 @@ var _ = Describe("WorkerDeployment kstatus defaulting", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue(), "status.targetVersion must be set once the controller has reconciled")
 		Expect(buildID).To(Equal("test-build"))
+
+		By("rejecting a status write with observedGeneration but no targetVersion")
+		noTarget := fetchUnstructured(key)
+		unstructured.RemoveNestedField(noTarget.Object, "status", "targetVersion")
+		err = k8sClient.Status().Update(ctx, noTarget)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected the API server to reject a reconciled status without targetVersion")
 	})
 })
