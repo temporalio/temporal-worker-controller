@@ -547,19 +547,19 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 		if mtls {
 			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientKeyPath, k8s.TemporalTLSClientKeyPath)
 			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientCertPath, k8s.TemporalTLSClientCertPath)
-			container.VolumeMounts = k8s.EnsureTLSVolumeMount(container.VolumeMounts)
+			container.VolumeMounts = k8s.UpsertVolumeMount(container.VolumeMounts, k8s.TLSVolumeMount())
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSClientKeyPath)
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSClientCertPath)
-			container.VolumeMounts = k8s.RemoveTLSVolumeMount(container.VolumeMounts)
+			container.VolumeMounts = k8s.RemoveVolumeMount(container.VolumeMounts, k8s.TemporalTLSVolumeName)
 		}
 
 		if caCertSecretName != "" {
 			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSServerCACertPath, k8s.TemporalTLSCACertPath)
-			container.VolumeMounts = k8s.EnsureTLSCAVolumeMount(container.VolumeMounts)
+			container.VolumeMounts = k8s.UpsertVolumeMount(container.VolumeMounts, k8s.TLSCAVolumeMount())
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSServerCACertPath)
-			container.VolumeMounts = k8s.RemoveTLSCAVolumeMount(container.VolumeMounts)
+			container.VolumeMounts = k8s.RemoveVolumeMount(container.VolumeMounts, k8s.TemporalTLSCAVolumeName)
 		}
 
 		if apiKey {
@@ -570,30 +570,30 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 
 		if saToken {
 			container.Env = setEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile, k8s.TemporalSATokenPath)
-			container.VolumeMounts = k8s.EnsureSATokenVolumeMount(container.VolumeMounts)
+			container.VolumeMounts = k8s.UpsertVolumeMount(container.VolumeMounts, k8s.SATokenVolumeMount())
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile)
-			container.VolumeMounts = k8s.RemoveSATokenVolumeMount(container.VolumeMounts)
+			container.VolumeMounts = k8s.RemoveVolumeMount(container.VolumeMounts, k8s.TemporalSATokenVolumeName)
 		}
 	}
 
 	if mtls {
-		deployment.Spec.Template.Spec.Volumes = k8s.EnsureTLSVolume(deployment.Spec.Template.Spec.Volumes,
-			connection.MutualTLSSecretRef.Name)
+		deployment.Spec.Template.Spec.Volumes = k8s.UpsertVolume(deployment.Spec.Template.Spec.Volumes,
+			k8s.TLSVolume(connection.MutualTLSSecretRef.Name))
 	} else {
-		deployment.Spec.Template.Spec.Volumes = k8s.RemoveTLSVolume(deployment.Spec.Template.Spec.Volumes)
+		deployment.Spec.Template.Spec.Volumes = k8s.RemoveVolume(deployment.Spec.Template.Spec.Volumes, k8s.TemporalTLSVolumeName)
 	}
 
 	if caCertSecretName != "" {
-		deployment.Spec.Template.Spec.Volumes = k8s.EnsureTLSCAVolume(deployment.Spec.Template.Spec.Volumes, caCertSecretName)
+		deployment.Spec.Template.Spec.Volumes = k8s.UpsertVolume(deployment.Spec.Template.Spec.Volumes, k8s.TLSCAVolume(caCertSecretName))
 	} else {
-		deployment.Spec.Template.Spec.Volumes = k8s.RemoveTLSCAVolume(deployment.Spec.Template.Spec.Volumes)
+		deployment.Spec.Template.Spec.Volumes = k8s.RemoveVolume(deployment.Spec.Template.Spec.Volumes, k8s.TemporalTLSCAVolumeName)
 	}
 
 	if saToken {
-		deployment.Spec.Template.Spec.Volumes = k8s.EnsureSATokenVolume(deployment.Spec.Template.Spec.Volumes, connection.ServiceAccountToken)
+		deployment.Spec.Template.Spec.Volumes = k8s.UpsertVolume(deployment.Spec.Template.Spec.Volumes, k8s.ServiceAccountTokenVolume(connection.ServiceAccountToken))
 	} else {
-		deployment.Spec.Template.Spec.Volumes = k8s.RemoveSATokenVolume(deployment.Spec.Template.Spec.Volumes)
+		deployment.Spec.Template.Spec.Volumes = k8s.RemoveVolume(deployment.Spec.Template.Spec.Volumes, k8s.TemporalSATokenVolumeName)
 	}
 }
 
