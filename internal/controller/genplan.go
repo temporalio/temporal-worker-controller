@@ -226,5 +226,5 @@ func (r *WorkerDeploymentReconciler) newDeployment(
 	buildID string,
 	connection temporaliov1alpha1.ConnectionSpec,
 ) (*appsv1.Deployment, error) {
-	return k8s.NewDeploymentWithControllerRef(w, buildID, connection, r.Scheme)
+	return k8s.NewDeploymentWithControllerRef(w, buildID, connection, r.Config.EnvVarPrefix, r.Scheme)
 }

@@ -52,6 +52,7 @@ var (
 	WithServiceAccountTokenPathsByHost             = config.WithServiceAccountTokenPathsByHost
 	WithServiceAccountTokenSource                  = config.WithServiceAccountTokenSource
 	WithWRTHPAMatchLabelsStripTemporalPrefix       = config.WithWRTHPAMatchLabelsStripTemporalPrefix
+	WithEnvVarPrefix                               = config.WithEnvVarPrefix
 	WithWRTAllowedKinds                            = config.WithWRTAllowedKinds
 	WithControllerIdentity                         = config.WithControllerIdentity
 	WithDefaultRollbackDetectionWindow             = config.WithDefaultRollbackDetectionWindow
