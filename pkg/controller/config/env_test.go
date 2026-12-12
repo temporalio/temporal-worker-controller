@@ -92,3 +92,17 @@ func TestWithDefaultRollbackDetectionWindow(t *testing.T) {
 }
 
 func durationPtr(d time.Duration) *time.Duration { return &d }
+
+func TestParseWorkerEnvVarPrefix(t *testing.T) {
+	for _, valid := range []string{"", "ACME_", "acme_", "_X", "MY_APP2_", "A"} {
+		got, err := config.ParseWorkerEnvVarPrefix(valid)
+		if err != nil || got != valid {
+			t.Errorf("ParseWorkerEnvVarPrefix(%q) = %q, %v; want %q, nil", valid, got, err, valid)
+		}
+	}
+	for _, invalid := range []string{"1ACME_", "ACME-", "ACME ", "AC=ME_", "ÄCME_"} {
+		if got, err := config.ParseWorkerEnvVarPrefix(invalid); err == nil {
+			t.Errorf("ParseWorkerEnvVarPrefix(%q) = %q, nil; want an error", invalid, got)
+		}
+	}
+}

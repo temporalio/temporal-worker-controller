@@ -50,6 +50,10 @@ const (
 	// applied, so a key removed from the spec can be removed without touching labels that
 	// other tools put on the Deployment.
 	ManagedDeploymentLabelsAnnotation = "temporal.io/managed-deployment-labels"
+	// EnvVarPrefixAnnotation records the prefix the controller put on the names of the
+	// environment variables it injected into a Deployment's pods. Later updates to that
+	// Deployment reuse it, so each version keeps the names it was created with.
+	EnvVarPrefixAnnotation = "temporal.io/env-var-prefix"
 
 	// Environment variables read by the Temporal Go SDK's envconfig package
 	// (go.temporal.io/sdk/contrib/envconfig) to configure the worker's connection.
@@ -288,6 +292,7 @@ func NewDeploymentWithOwnerRef(
 	workerDeploymentName string,
 	buildID string,
 	connection temporaliov1alpha1.ConnectionSpec,
+	envVarPrefix string,
 ) *appsv1.Deployment {
 	selectorLabels := ComputeSelectorLabels(objectMeta.GetName(), buildID)
 
@@ -330,6 +335,7 @@ func NewDeploymentWithOwnerRef(
 		spec.WorkerOptions.TemporalNamespace,
 		workerDeploymentName,
 		buildID,
+		envVarPrefix,
 	)
 	depSpec.Template.Spec = *podSpec
 
@@ -353,8 +359,21 @@ func NewDeploymentWithOwnerRef(
 		},
 		Spec: depSpec,
 	}
+	if envVarPrefix != "" {
+		if deployment.Annotations == nil {
+			deployment.Annotations = map[string]string{}
+		}
+		deployment.Annotations[EnvVarPrefixAnnotation] = envVarPrefix
+	}
 	ApplyDeploymentLabels(deployment, spec.DeploymentLabels)
 	return deployment
+}
+
+// EnvVarPrefix returns the prefix the controller used for the names of the environment
+// variables it injected into the Deployment's pods. It is empty for Deployments created
+// without a prefix.
+func EnvVarPrefix(deployment *appsv1.Deployment) string {
+	return deployment.Annotations[EnvVarPrefixAnnotation]
 }
 
 // ApplyDeploymentLabels brings the Deployment's labels in line with spec.deploymentLabels
@@ -463,24 +482,25 @@ func ApplyControllerPodSpecModifications(
 	temporalNamespace string,
 	workerDeploymentName string,
 	buildID string,
+	envVarPrefix string,
 ) {
 	// Add environment variables to containers
 	for i, container := range podSpec.Containers {
 		container.Env = append(container.Env,
 			corev1.EnvVar{
-				Name:  EnvTemporalAddress,
+				Name:  envVarPrefix + EnvTemporalAddress,
 				Value: connection.HostPort,
 			},
 			corev1.EnvVar{
-				Name:  EnvTemporalNamespace,
+				Name:  envVarPrefix + EnvTemporalNamespace,
 				Value: temporalNamespace,
 			},
 			corev1.EnvVar{
-				Name:  EnvTemporalDeploymentName,
+				Name:  envVarPrefix + EnvTemporalDeploymentName,
 				Value: workerDeploymentName,
 			},
 			corev1.EnvVar{
-				Name:  EnvTemporalWorkerBuildID,
+				Name:  envVarPrefix + EnvTemporalWorkerBuildID,
 				Value: buildID,
 			},
 		)
@@ -490,7 +510,7 @@ func ApplyControllerPodSpecModifications(
 	if tlsServerName := connection.TLSServerName(); tlsServerName != "" {
 		for i, container := range podSpec.Containers {
 			container.Env = append(container.Env, corev1.EnvVar{
-				Name:  EnvTemporalTLSServerName,
+				Name:  envVarPrefix + EnvTemporalTLSServerName,
 				Value: tlsServerName,
 			})
 			podSpec.Containers[i] = container
@@ -504,15 +524,15 @@ func ApplyControllerPodSpecModifications(
 		for i, container := range podSpec.Containers {
 			container.Env = append(container.Env,
 				corev1.EnvVar{
-					Name:  EnvTemporalTLS,
+					Name:  envVarPrefix + EnvTemporalTLS,
 					Value: "true",
 				},
 				corev1.EnvVar{
-					Name:  EnvTemporalTLSClientKeyPath,
+					Name:  envVarPrefix + EnvTemporalTLSClientKeyPath,
 					Value: TemporalTLSClientKeyPath,
 				},
 				corev1.EnvVar{
-					Name:  EnvTemporalTLSClientCertPath,
+					Name:  envVarPrefix + EnvTemporalTLSClientCertPath,
 					Value: TemporalTLSClientCertPath,
 				},
 			)
@@ -534,7 +554,7 @@ func ApplyControllerPodSpecModifications(
 		for i, container := range podSpec.Containers {
 			container.Env = append(container.Env,
 				corev1.EnvVar{
-					Name: EnvTemporalAPIKey,
+					Name: envVarPrefix + EnvTemporalAPIKey,
 					ValueFrom: &corev1.EnvVarSource{
 						SecretKeyRef: connection.APIKeySecretRef,
 					},
@@ -547,12 +567,12 @@ func ApplyControllerPodSpecModifications(
 			// A CA cert below also sets TEMPORAL_TLS. Skip the duplicate here.
 			if connection.TLSCACertSecretName() == "" {
 				container.Env = append(container.Env, corev1.EnvVar{
-					Name:  EnvTemporalTLS,
+					Name:  envVarPrefix + EnvTemporalTLS,
 					Value: "true",
 				})
 			}
 			container.Env = append(container.Env, corev1.EnvVar{
-				Name:  EnvTemporalAPIKeyFile,
+				Name:  envVarPrefix + EnvTemporalAPIKeyFile,
 				Value: TemporalSATokenPath,
 			})
 			container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
@@ -576,11 +596,11 @@ func ApplyControllerPodSpecModifications(
 		for i, container := range podSpec.Containers {
 			container.Env = append(container.Env,
 				corev1.EnvVar{
-					Name:  EnvTemporalTLS,
+					Name:  envVarPrefix + EnvTemporalTLS,
 					Value: "true",
 				},
 				corev1.EnvVar{
-					Name:  EnvTemporalTLSServerCACertPath,
+					Name:  envVarPrefix + EnvTemporalTLSServerCACertPath,
 					Value: TemporalTLSCACertPath,
 				},
 			)
@@ -778,6 +798,7 @@ func NewDeploymentWithControllerRef(
 	w *temporaliov1alpha1.WorkerDeployment,
 	buildID string,
 	connection temporaliov1alpha1.ConnectionSpec,
+	envVarPrefix string,
 	reconcilerScheme *runtime.Scheme,
 ) (*appsv1.Deployment, error) {
 	d := NewDeploymentWithOwnerRef(
@@ -787,6 +808,7 @@ func NewDeploymentWithControllerRef(
 		ComputeWorkerDeploymentName(w),
 		buildID,
 		connection,
+		envVarPrefix,
 	)
 	if err := ctrl.SetControllerReference(w, d, reconcilerScheme); err != nil {
 		return nil, err

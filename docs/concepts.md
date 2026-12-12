@@ -158,6 +158,16 @@ The worker *must* use this to configure its `worker.DeploymentOptions`.
 The build ID for this specific version, derived from the container image tag and hash of the target pod template.
 The worker *must* use this to configure its `worker.DeploymentOptions`.
 
+### Custom names
+
+To fit your own naming rules, set the Helm value `envVarPrefix` (or run the controller with `--worker-env-var-prefix`).
+The controller then puts that prefix in front of every variable it injects, including the TLS and API key ones.
+With `envVarPrefix: ACME_`, workers get `ACME_TEMPORAL_ADDRESS`, `ACME_TEMPORAL_NAMESPACE`, `ACME_TEMPORAL_DEPLOYMENT_NAME`, `ACME_TEMPORAL_WORKER_BUILD_ID` and so on.
+
+- The prefix may contain letters, digits and underscores, and must start with a letter or underscore. The controller does not start with any other value.
+- The Temporal SDKs' environment configuration reads the default `TEMPORAL_*` names, so a worker using a prefix has to read the prefixed names itself.
+- A changed prefix applies to versions deployed after the change. Each running version keeps the names it was created with, including when the controller later updates its connection settings or rolls out a pod template change under a fixed `unsafeCustomBuildID`. Deploy a new build ID to move a version to the new names.
+
 ## Resource Management Concepts
 
 ### Rainbow Deployments

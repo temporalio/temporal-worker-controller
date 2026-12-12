@@ -62,6 +62,10 @@ type Config struct {
 	// controller-managed external metric matchLabels in rendered
 	// WorkerResourceTemplates.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
+	// EnvVarPrefix is put in front of the names of the environment variables the
+	// controller injects into worker pods (TEMPORAL_ADDRESS and the others). Empty
+	// keeps the default names.
+	EnvVarPrefix string
 	// ServiceAccountTokenPath is the shared token file for endpoints without
 	// an explicit entry in ServiceAccountTokenPathsByHost.
 	ServiceAccountTokenPath string
@@ -217,6 +221,15 @@ func WithServiceAccountTokenSource(source clientpool.ServiceAccountTokenSource) 
 func WithWRTHPAMatchLabelsStripTemporalPrefix(strip bool) Option {
 	return func(c *Config) {
 		c.WRTHPAMatchLabelsStripTemporalPrefix = strip
+	}
+}
+
+// WithEnvVarPrefix sets the prefix for the names of the environment variables the
+// controller injects into worker pods. It applies to Deployments created afterwards;
+// each existing Deployment keeps the names it was created with.
+func WithEnvVarPrefix(prefix string) Option {
+	return func(c *Config) {
+		c.EnvVarPrefix = prefix
 	}
 }
 

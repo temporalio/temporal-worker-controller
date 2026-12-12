@@ -116,6 +116,11 @@
       ],
       "type": "string"
     },
+    "envVarPrefix": {
+      "description": "envVarPrefix is put in front of the names of the environment variables the\ncontroller injects into worker pods, e.g. \"ACME_\" gives ACME_TEMPORAL_ADDRESS,\nACME_TEMPORAL_NAMESPACE, ACME_TEMPORAL_DEPLOYMENT_NAME and so on. Use letters,\ndigits and underscores, starting with a letter or underscore. Empty keeps the\ndefault names. A change applies to versions deployed afterwards; each running\nversion keeps the names it was created with.",
+      "pattern": "^([A-Za-z_][A-Za-z0-9_]*)?$",
+      "type": "string"
+    },
     "extraEnv": {
       "description": "extraEnv adds Kubernetes EnvVar entries to the manager container. Each entry\nneeds a name and either a literal value or a valueFrom source\n(secretKeyRef / configMapKeyRef). The Go runtime, gRPC (Temporal SDK), and\nnet/http (controller-runtime / client-go) honor standard proxy variables.\n\nUse extraVolumes/extraVolumeMounts together with SSL_CERT_FILE to trust a\nprivate CA. The controller verifies the Temporal server certificate against\nthe system trust store; Go reads SSL_CERT_FILE.\n\nextraEnv:\n  - name: HTTP_PROXY\n    value: \"http://proxy.corp.example.com:8080\"\n  - name: HTTPS_PROXY\n    value: \"http://proxy.corp.example.com:8080\"\n  - name: NO_PROXY\n    value: \"localhost,127.0.0.1,.svc,.cluster.local,10.0.0.0/8\"\n  - name: SSL_CERT_FILE\n    value: /etc/ssl/custom-ca/ca.crt\n  - name: API_TOKEN\n    valueFrom:\n      secretKeyRef:\n        name: controller-secrets\n        key: api-token",
       "items": {
