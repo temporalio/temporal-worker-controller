@@ -1601,3 +1601,60 @@ func TestNewDeploymentWithOwnerRef_EnvVarPrefix(t *testing.T) {
 			d.Spec.Template.Annotations[k8s.PodTemplateSpecHashAnnotation])
 	})
 }
+
+func TestNewDeploymentWithOwnerRef_EnvVarPrefixFromTemplate(t *testing.T) {
+	newDeployment := func(prefix string, annotations map[string]string, env ...corev1.EnvVar) *appsv1.Deployment {
+		return k8s.NewDeploymentWithOwnerRef(
+			&metav1.TypeMeta{},
+			&metav1.ObjectMeta{Name: "test-worker", Namespace: "default"},
+			&temporaliov1alpha1.WorkerDeploymentSpec{
+				Template: &corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Annotations: annotations},
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: "worker", Image: "worker:v1", Env: env}},
+					},
+				},
+			},
+			"default/test-worker",
+			"build123",
+			temporaliov1alpha1.ConnectionSpec{HostPort: "temporal:7233"},
+			prefix,
+		)
+	}
+
+	t.Run("a pod annotation with the prefix key does not set a prefix", func(t *testing.T) {
+		d := newDeployment("", map[string]string{k8s.EnvVarPrefixAnnotation: "OTHER_"})
+		assert.Equal(t, "", k8s.EnvVarPrefix(d))
+		_, ok := d.Annotations[k8s.EnvVarPrefixAnnotation]
+		assert.False(t, ok)
+		// The pod's own annotation is left as the user wrote it.
+		assert.Equal(t, "OTHER_", d.Spec.Template.Annotations[k8s.EnvVarPrefixAnnotation])
+	})
+
+	t.Run("a pod annotation with the prefix key is overridden by the configured prefix", func(t *testing.T) {
+		d := newDeployment("ACME_", map[string]string{k8s.EnvVarPrefixAnnotation: "OTHER_"})
+		assert.Equal(t, "ACME_", k8s.EnvVarPrefix(d))
+	})
+
+	for _, prefix := range []string{"", "ACME_"} {
+		t.Run("a template var with a managed name is replaced, not duplicated (prefix "+prefix+")", func(t *testing.T) {
+			d := newDeployment(prefix, nil,
+				corev1.EnvVar{Name: "KEEP_ME", Value: "x"},
+				corev1.EnvVar{Name: prefix + k8s.EnvTemporalAddress, Value: "old:7233"},
+			)
+			var addresses []string
+			names := map[string]int{}
+			for _, e := range d.Spec.Template.Spec.Containers[0].Env {
+				names[e.Name]++
+				if e.Name == prefix+k8s.EnvTemporalAddress {
+					addresses = append(addresses, e.Value)
+				}
+			}
+			assert.Equal(t, []string{"temporal:7233"}, addresses)
+			assert.Equal(t, 1, names["KEEP_ME"])
+			for name, n := range names {
+				assert.Equal(t, 1, n, name)
+			}
+		})
+	}
+}

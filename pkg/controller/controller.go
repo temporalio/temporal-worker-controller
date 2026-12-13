@@ -75,6 +75,9 @@ func New(mgr ctrl.Manager, opts ...Option) (*Controller, error) {
 	if cfg.CreateClient != nil && cfg.DefaultClient {
 		return nil, errors.New("controller.WithCreateClient and controller.WithDefaultClient are mutually exclusive")
 	}
+	if _, err := config.ParseWorkerEnvVarPrefix(cfg.EnvVarPrefix); err != nil {
+		return nil, err
+	}
 	if cfg.ControllerIdentity == "" || cfg.ControllerIdentitySuffix == "" {
 		return nil, fmt.Errorf("controller identity is not set: pass controller.WithControllerIdentity(prefix, suffix) or set %s and %s",
 			config.IdentityEnvKey, config.IdentitySuffixEnvKey)

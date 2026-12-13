@@ -433,6 +433,20 @@ func TestNewControllerIdentity(t *testing.T) {
 			opts:    []pkgcontroller.Option{pkgcontroller.WithControllerIdentity("opt-prefix", "")},
 			wantErr: "controller identity is not set",
 		},
+		"valid env var prefix option is accepted": {
+			opts: []pkgcontroller.Option{
+				pkgcontroller.WithControllerIdentity("opt-prefix", "opt-suffix"),
+				pkgcontroller.WithEnvVarPrefix("ACME_"),
+			},
+			wantIdentity: "opt-prefix/opt-suffix",
+		},
+		"invalid env var prefix option errors at construction": {
+			opts: []pkgcontroller.Option{
+				pkgcontroller.WithControllerIdentity("opt-prefix", "opt-suffix"),
+				pkgcontroller.WithEnvVarPrefix("BAD=PREFIX_"),
+			},
+			wantErr: "not a valid environment variable name prefix",
+		},
 	}
 
 	for name, tc := range testCases {
