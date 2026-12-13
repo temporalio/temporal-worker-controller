@@ -169,6 +169,14 @@ webhook:
   certDir: /tmp/k8s-webhook-server/serving-certs
   certSecretName: webhook-server-cert
 
+# envVarPrefix is put in front of the names of the environment variables the
+# controller injects into worker pods, e.g. "ACME_" gives ACME_TEMPORAL_ADDRESS,
+# ACME_TEMPORAL_NAMESPACE, ACME_TEMPORAL_DEPLOYMENT_NAME and so on. Use letters,
+# digits and underscores, starting with a letter or underscore. Empty keeps the
+# default names. A change applies to versions deployed afterwards; each running
+# version keeps the names it was created with.
+envVarPrefix: "" # @schema pattern:^([A-Za-z_][A-Za-z0-9_]*)?$
+
 # Rollback detection defaults for all WorkerDeployments.
 rollback:
   # defaultDetectionWindowDuration is the rollback detection window, as a Go

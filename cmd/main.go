@@ -55,6 +55,7 @@ func main() {
 	var serviceAccountTokenPath string
 	serviceAccountTokenPathsByHost := make(map[string]string)
 	defaultRollbackDetectionWindow := os.Getenv(config.DefaultRollbackDetectionWindowEnvKey)
+	workerEnvVarPrefix := os.Getenv(config.WorkerEnvVarPrefixEnvKey)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -101,6 +102,13 @@ func main() {
 		defaultRollbackDetectionWindow,
 		"Rollback detection window (e.g. 24h) for WorkerDeployments that don't set spec.rollback.detectionWindowDuration. "+
 			"Defaults to the "+config.DefaultRollbackDetectionWindowEnvKey+" environment variable; if both are empty, the built-in default of 1h is used.",
+	)
+	flag.StringVar(
+		&workerEnvVarPrefix,
+		"worker-env-var-prefix",
+		workerEnvVarPrefix,
+		"Prefix for the names of the environment variables injected into worker pods, e.g. ACME_ for ACME_TEMPORAL_ADDRESS. "+
+			"Defaults to the "+config.WorkerEnvVarPrefixEnvKey+" environment variable; empty keeps the default names.",
 	)
 	opts := zap.Options{
 		Development: true,
@@ -209,6 +217,13 @@ func main() {
 			config.DefaultRollbackDetectionWindowEnvKey+" to a non-negative Go duration such as 24h")
 		os.Exit(1)
 	}
+	envVarPrefix, err := config.ParseWorkerEnvVarPrefix(workerEnvVarPrefix)
+	if err != nil {
+		setupLog.Error(err, "invalid worker env var prefix; set --worker-env-var-prefix or "+
+			config.WorkerEnvVarPrefixEnvKey+" to letters, digits and underscores")
+		os.Exit(1)
+	}
+	controllerOpts = append(controllerOpts, controller.WithEnvVarPrefix(envVarPrefix))
 	if rollbackWindow != nil {
 		controllerOpts = append(controllerOpts, controller.WithDefaultRollbackDetectionWindow(*rollbackWindow))
 	}

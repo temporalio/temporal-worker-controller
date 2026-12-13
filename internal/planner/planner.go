@@ -526,53 +526,55 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 	// key instead, see ConnectionTLSConfig.CACertSecretRef. API key and service account
 	// token auth can both use it.
 	caCertSecretName := connection.TLSCACertSecretName()
+	// Keep the names this Deployment's pods were created with.
+	prefix := k8s.EnvVarPrefix(deployment)
 
 	for i := range deployment.Spec.Template.Spec.Containers {
 		container := &deployment.Spec.Template.Spec.Containers[i]
 
-		container.Env = setEnvVar(container.Env, k8s.EnvTemporalAddress, connection.HostPort)
+		container.Env = setEnvVar(container.Env, prefix+k8s.EnvTemporalAddress, connection.HostPort)
 
 		if tlsServerName != "" {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSServerName, tlsServerName)
+			container.Env = setEnvVar(container.Env, prefix+k8s.EnvTemporalTLSServerName, tlsServerName)
 		} else {
-			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSServerName)
+			container.Env = removeEnvVar(container.Env, prefix+k8s.EnvTemporalTLSServerName)
 		}
 
 		if mtls || caCertSecretName != "" || saToken {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLS, "true")
+			container.Env = setEnvVar(container.Env, prefix+k8s.EnvTemporalTLS, "true")
 		} else {
-			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLS)
+			container.Env = removeEnvVar(container.Env, prefix+k8s.EnvTemporalTLS)
 		}
 
 		if mtls {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientKeyPath, k8s.TemporalTLSClientKeyPath)
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientCertPath, k8s.TemporalTLSClientCertPath)
+			container.Env = setEnvVar(container.Env, prefix+k8s.EnvTemporalTLSClientKeyPath, k8s.TemporalTLSClientKeyPath)
+			container.Env = setEnvVar(container.Env, prefix+k8s.EnvTemporalTLSClientCertPath, k8s.TemporalTLSClientCertPath)
 			container.VolumeMounts = k8s.EnsureTLSVolumeMount(container.VolumeMounts)
 		} else {
-			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSClientKeyPath)
-			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSClientCertPath)
+			container.Env = removeEnvVar(container.Env, prefix+k8s.EnvTemporalTLSClientKeyPath)
+			container.Env = removeEnvVar(container.Env, prefix+k8s.EnvTemporalTLSClientCertPath)
 			container.VolumeMounts = k8s.RemoveTLSVolumeMount(container.VolumeMounts)
 		}
 
 		if caCertSecretName != "" {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSServerCACertPath, k8s.TemporalTLSCACertPath)
+			container.Env = setEnvVar(container.Env, prefix+k8s.EnvTemporalTLSServerCACertPath, k8s.TemporalTLSCACertPath)
 			container.VolumeMounts = k8s.EnsureTLSCAVolumeMount(container.VolumeMounts)
 		} else {
-			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSServerCACertPath)
+			container.Env = removeEnvVar(container.Env, prefix+k8s.EnvTemporalTLSServerCACertPath)
 			container.VolumeMounts = k8s.RemoveTLSCAVolumeMount(container.VolumeMounts)
 		}
 
 		if apiKey {
-			container.Env = setEnvVarFrom(container.Env, k8s.EnvTemporalAPIKey, &corev1.EnvVarSource{SecretKeyRef: connection.APIKeySecretRef})
+			container.Env = setEnvVarFrom(container.Env, prefix+k8s.EnvTemporalAPIKey, &corev1.EnvVarSource{SecretKeyRef: connection.APIKeySecretRef})
 		} else {
-			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalAPIKey)
+			container.Env = removeEnvVar(container.Env, prefix+k8s.EnvTemporalAPIKey)
 		}
 
 		if saToken {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile, k8s.TemporalSATokenPath)
+			container.Env = setEnvVar(container.Env, prefix+k8s.EnvTemporalAPIKeyFile, k8s.TemporalSATokenPath)
 			container.VolumeMounts = k8s.EnsureSATokenVolumeMount(container.VolumeMounts)
 		} else {
-			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile)
+			container.Env = removeEnvVar(container.Env, prefix+k8s.EnvTemporalAPIKeyFile)
 			container.VolumeMounts = k8s.RemoveSATokenVolumeMount(container.VolumeMounts)
 		}
 	}
@@ -702,11 +704,14 @@ func updateDeploymentWithPodTemplateSpec(
 		buildID = deployment.Labels[k8s.BuildIDLabel]
 	}
 
+	// Keep the names this Deployment's pods were created with.
+	prefix := k8s.EnvVarPrefix(deployment)
+
 	// Extract the worker deployment name from existing env vars
 	var workerDeploymentName string
 	for _, container := range deployment.Spec.Template.Spec.Containers {
 		for _, env := range container.Env {
-			if env.Name == "TEMPORAL_DEPLOYMENT_NAME" {
+			if env.Name == prefix+k8s.EnvTemporalDeploymentName {
 				workerDeploymentName = env.Value
 				break
 			}
@@ -724,6 +729,7 @@ func updateDeploymentWithPodTemplateSpec(
 		spec.WorkerOptions.TemporalNamespace,
 		workerDeploymentName,
 		buildID,
+		prefix,
 	)
 
 	// Build new pod annotations

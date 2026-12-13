@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -3856,6 +3857,7 @@ func createTestDeploymentWithConnection(deploymentName, buildID string, connecti
 		deploymentName,
 		buildID,
 		connection,
+		"",
 	)
 }
 
@@ -6294,4 +6296,79 @@ func TestGetWorkerResourceApplies_WRTAllowedKindsRejection(t *testing.T) {
 	require.Len(t, applies, 1)
 	assert.NoError(t, applies[0].RenderError)
 	assert.NotNil(t, applies[0].Resource)
+}
+
+func TestEnvVarPrefixKeptOnUpdates(t *testing.T) {
+	envByName := func(d *appsv1.Deployment) map[string]corev1.EnvVar {
+		got := map[string]corev1.EnvVar{}
+		for _, e := range d.Spec.Template.Spec.Containers[0].Env {
+			got[e.Name] = e
+		}
+		return got
+	}
+	assertNoDefaultNames := func(t *testing.T, d *appsv1.Deployment) {
+		t.Helper()
+		for name := range envByName(d) {
+			assert.True(t, strings.HasPrefix(name, "ACME_TEMPORAL_"), "unexpected env var %q", name)
+		}
+	}
+	newPrefixed := func(spec *temporaliov1alpha1.WorkerDeploymentSpec, connection temporaliov1alpha1.ConnectionSpec) *appsv1.Deployment {
+		return k8s.NewDeploymentWithOwnerRef(
+			&metav1.TypeMeta{},
+			&metav1.ObjectMeta{Name: "test-worker", Namespace: "default"},
+			spec,
+			"default/test-worker",
+			"v1",
+			connection,
+			"ACME_",
+		)
+	}
+
+	t.Run("pod template drift keeps the prefix and the deployment name", func(t *testing.T) {
+		connection := temporaliov1alpha1.ConnectionSpec{HostPort: "temporal:7233"}
+		dep := newPrefixed(createWorkerSpecWithBuildID("v1"), connection)
+		k8sState := &k8s.DeploymentState{Deployments: map[string]*appsv1.Deployment{"v1": dep}}
+
+		changed := createWorkerSpecWithBuildID("v1")
+		changed.Template.Spec.Containers[0].Image = "test-image:v2"
+		result := checkAndUpdateDeploymentPodTemplateSpec("v1", k8sState, changed, connection)
+		require.NotNil(t, result, "a pod template change should trigger an update")
+
+		env := envByName(result)
+		assert.Equal(t, "default/test-worker", env["ACME_TEMPORAL_DEPLOYMENT_NAME"].Value)
+		assert.Equal(t, "v1", env["ACME_TEMPORAL_WORKER_BUILD_ID"].Value)
+		assert.Equal(t, "temporal:7233", env["ACME_TEMPORAL_ADDRESS"].Value)
+		assert.Equal(t, "test-namespace", env["ACME_TEMPORAL_NAMESPACE"].Value)
+		assertNoDefaultNames(t, result)
+		assert.Equal(t, "ACME_", k8s.EnvVarPrefix(result))
+	})
+
+	t.Run("connection change sets and removes the prefixed vars", func(t *testing.T) {
+		mtls := temporaliov1alpha1.ConnectionSpec{
+			HostPort:           "temporal:7233",
+			MutualTLSSecretRef: &temporaliov1alpha1.SecretReference{Name: "mtls"},
+		}
+		dep := newPrefixed(createDefaultWorkerSpec(), mtls)
+		require.Contains(t, envByName(dep), "ACME_TEMPORAL_TLS_CLIENT_KEY_PATH")
+		k8sState := &k8s.DeploymentState{Deployments: map[string]*appsv1.Deployment{"v1": dep}}
+
+		apiKey := temporaliov1alpha1.ConnectionSpec{
+			HostPort: "regional:7233",
+			APIKeySecretRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "api-secret"},
+				Key:                  "key",
+			},
+		}
+		result := checkAndUpdateDeploymentConnectionSpec("v1", k8sState, apiKey)
+		require.NotNil(t, result, "a connection change should trigger an update")
+
+		env := envByName(result)
+		assert.Equal(t, "regional:7233", env["ACME_TEMPORAL_ADDRESS"].Value)
+		require.Contains(t, env, "ACME_TEMPORAL_API_KEY")
+		assert.Equal(t, apiKey.APIKeySecretRef, env["ACME_TEMPORAL_API_KEY"].ValueFrom.SecretKeyRef)
+		assert.NotContains(t, env, "ACME_TEMPORAL_TLS_CLIENT_KEY_PATH")
+		assert.NotContains(t, env, "ACME_TEMPORAL_TLS_CLIENT_CERT_PATH")
+		assert.NotContains(t, env, "ACME_TEMPORAL_TLS")
+		assertNoDefaultNames(t, result)
+	})
 }
