@@ -156,6 +156,12 @@ With `unsafeCustomBuildID` set and unchanged:
 - Removing a group deletes its Deployment from that version. The version itself stays.
 - Switching between `spec.deployment` and `spec.workerGroups` needs a new `unsafeCustomBuildID`, and the API server rejects the update otherwise. If the new Build ID still has Deployments of the other kind, for example an older version you return to, the controller sets `Ready` and `Progressing` to `False` and `Stalled` to `True` with reason `InvalidSpec`, and changes nothing until the spec changes.
 
+## Moving to worker groups
+
+You can split an existing `WorkerDeployment` into groups. Replace `spec.deployment` with `spec.workerGroups`, and change `unsafeCustomBuildID` if you set it. The change rolls out as a new version. Together, the groups must poll every task queue the current version polls, or Temporal rejects the promotion. Pinned workflows finish on the old version, which then drains and is deleted as usual.
+
+Merging two `WorkerDeployments` into one isn't supported. Each is a separate Temporal Worker Deployment with its own versions, and the controller doesn't move task queues or Pinned workflows between them.
+
 ## Limits
 
 - At least 1 group.
