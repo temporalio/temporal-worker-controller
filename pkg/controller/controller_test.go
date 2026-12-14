@@ -7,6 +7,7 @@ package controller_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,7 +70,10 @@ func startEnvtestSkipping(t *testing.T, skip ...string) *rest.Config {
 			writeStrippedCRDCopy(t, filepath.Join(crdDir, e.Name()), filepath.Join(filtered, e.Name()))
 			continue
 		}
-		require.NoError(t, os.Link(filepath.Join(crdDir, e.Name()), filepath.Join(filtered, e.Name())))
+		srcPath := filepath.Join(crdDir, e.Name())
+		dstPath := filepath.Join(filtered, e.Name())
+		err := linkOrCreate(srcPath, dstPath)
+		require.Nil(t, err)
 	}
 
 	testEnv := &envtest.Environment{
@@ -80,6 +84,38 @@ func startEnvtestSkipping(t *testing.T, skip ...string) *rest.Config {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = testEnv.Stop() })
 	return cfg
+}
+
+// linkOrCreate attempts to link the source path to the destination path via
+// rename and if that fails, does a copy of the source contents to a new file at
+// the destination path.
+func linkOrCreate(srcPath, dstPath string) error {
+	err := os.Link(srcPath, dstPath)
+	if err == nil {
+		return nil
+	}
+	// NOTE(jaypipes): On environments with /tmp and the src directory on
+	// different file mounts, doing os.Link() will return EXDEV:
+	// link ../../helm/temporal-worker-controller-crds/... /tmp/...: invalid cross-device link
+	//
+	// To prevent this, we do an io.Copy here instead of symlinking.
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close() // nolint:errcheck
+
+	dst, err := os.Create(dstPath)
+	if err != nil {
+		return err
+	}
+	defer dst.Close() // nolint:errcheck
+	_, err = io.Copy(dst, src)
+	if err != nil {
+		_ = os.Remove(dstPath) // nolint:revive
+		return err
+	}
+	return nil
 }
 
 // writeStrippedCRDCopy copies a deprecated CRD minus the CEL create-block entry:

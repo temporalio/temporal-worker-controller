@@ -323,6 +323,8 @@ const (
 )
 
 // WorkerDeploymentStatus defines the observed state of WorkerDeployment
+// A reconciled status (observedGeneration > 0) must set targetVersion.
+// +kubebuilder:validation:XValidation:rule="!has(self.observedGeneration) || self.observedGeneration == 0 || has(self.targetVersion)",message="targetVersion must be set once observedGeneration is not 0"
 type WorkerDeploymentStatus struct {
 	// Remember, status should be able to be reconstituted from the state of the world,
 	// so it's generally not a good idea to read from the status of the root object.
@@ -331,7 +333,10 @@ type WorkerDeploymentStatus struct {
 	// TargetVersion is the desired next version. If TargetVersion.Deployment is nil,
 	// then the controller should create it. If not nil, the controller should
 	// wait for it to become healthy and then move it to the CurrentVersion.
-	TargetVersion TargetWorkerDeploymentVersion `json:"targetVersion"`
+	// Optional: written by the controller, so it is absent until the first
+	// reconcile.
+	// +optional
+	TargetVersion TargetWorkerDeploymentVersion `json:"targetVersion,omitempty"`
 
 	// CurrentVersion is the version that is currently registered with
 	// Temporal as the current version of its worker deployment. This will be nil
@@ -376,7 +381,10 @@ type WorkerDeploymentStatus struct {
 	// ObservedGeneration is the .metadata.generation the controller last
 	// reconciled. Compare against .metadata.generation to tell whether the
 	// controller has caught up with the latest spec change.
+	// Defaults to 0 at admission so generic kstatus waiters read a fresh
+	// WorkerDeployment as in progress.
 	// +optional
+	// +kubebuilder:default=0
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
@@ -686,7 +694,11 @@ type WorkerDeployment struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   WorkerDeploymentSpec   `json:"spec,omitempty"`
+	Spec WorkerDeploymentSpec `json:"spec,omitempty"`
+
+	// Defaulted to {} at admission so generic kstatus waiters read a
+	// not-yet-reconciled WorkerDeployment as in progress.
+	// +kubebuilder:default={}
 	Status WorkerDeploymentStatus `json:"status,omitempty"`
 }
 

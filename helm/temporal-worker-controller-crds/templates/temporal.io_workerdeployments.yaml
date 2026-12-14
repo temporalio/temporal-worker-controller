@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.19.0
+    controller-gen.kubebuilder.io/version: v0.22.0
   name: workerdeployments.temporal.io
 spec:
   group: temporal.io
@@ -7934,6 +7934,7 @@ spec:
             - message: exactly one of deployment or template must be set
               rule: '!(has(self.deployment) && has(self.template))'
           status:
+            default: {}
             properties:
               conditions:
                 items:
@@ -8096,6 +8097,7 @@ spec:
                 - message: objectRef.namespace is not supported yet
                   rule: '!has(self.objectRef) || !has(self.objectRef.__namespace__)'
               observedGeneration:
+                default: 0
                 format: int64
                 type: integer
               targetVersion:
@@ -8175,9 +8177,11 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
-            required:
-            - targetVersion
             type: object
+            x-kubernetes-validations:
+            - message: targetVersion must be set once observedGeneration is not 0
+              rule: '!has(self.observedGeneration) || self.observedGeneration == 0
+                || has(self.targetVersion)'
         type: object
         x-kubernetes-validations:
         - message: name cannot be more than 63 characters

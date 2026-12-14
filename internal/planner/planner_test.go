@@ -4237,6 +4237,31 @@ func TestGetWorkerResourceApplies_ApplyContents(t *testing.T) {
 // testWRTAllowedKinds mirrors the Helm chart's default ALLOWED_KINDS list.
 var testWRTAllowedKinds = []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"}
 
+// createTestDPAWRT builds a WorkerResourceTemplate embedding a Datadog DatadogPodAutoscaler,
+// which names its target in spec.targetRef instead of scaleTargetRef.
+func createTestDPAWRT(name, workerDeploymentRefName string) temporaliov1alpha1.WorkerResourceTemplate {
+	dpaSpec := map[string]interface{}{
+		"apiVersion": "datadoghq.com/v1alpha2",
+		"kind":       "DatadogPodAutoscaler",
+		"spec": map[string]interface{}{
+			"targetRef":   map[string]interface{}{}, // opt in to auto-injection
+			"owner":       "Local",
+			"constraints": map[string]interface{}{"minReplicas": float64(1), "maxReplicas": float64(5)},
+		},
+	}
+	raw, _ := json.Marshal(dpaSpec)
+	return temporaliov1alpha1.WorkerResourceTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "default",
+		},
+		Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
+			WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: workerDeploymentRefName},
+			Template:            runtime.RawExtension{Raw: raw},
+		},
+	}
+}
+
 // createTestWRT builds a minimal valid WorkerResourceTemplate for use in tests.
 // The embedded object is a stub HPA with scaleTargetRef opted in for auto-injection.
 func createTestWRT(name, workerDeploymentRefName string) temporaliov1alpha1.WorkerResourceTemplate {
@@ -5290,6 +5315,9 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 	}
 	hpa := createTestWRT("my-hpa", "my-worker")
 	pdb := createTestPDBWRT("my-pdb", "my-worker")
+	dpa := createTestDPAWRT("my-dpa", "my-worker")
+	// DatadogPodAutoscaler is not in the chart's default list, so allow it for this test.
+	allowedKinds := append([]string{"DatadogPodAutoscaler"}, testWRTAllowedKinds...)
 
 	applyKeys := func(applies []WorkerResourceApply) []string {
 		keys := make([]string, 0, len(applies))
@@ -5310,6 +5338,12 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{hpa},
 			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
 			expectKeys:     []string{"my-hpa/build-a"},
+		},
+		{
+			name:           "DatadogPodAutoscaler WRT is withheld for the sunsetting build ID only",
+			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{dpa},
+			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
+			expectKeys:     []string{"my-dpa/build-a"},
 		},
 		{
 			name:           "non-autoscaler WRT is still applied for the sunsetting build ID",
@@ -5339,7 +5373,7 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false, testWRTAllowedKinds)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false, allowedKinds)
 			assert.ElementsMatch(t, tc.expectKeys, applyKeys(applies))
 		})
 	}
@@ -5413,8 +5447,20 @@ func TestGetDeleteWorkerResources_SunsetBuildIDs(t *testing.T) {
 		}
 	}
 
+	dpaRef := func(buildID string) WorkerResourceRef {
+		return WorkerResourceRef{
+			Namespace:  "default",
+			Name:       k8s.ComputeWorkerResourceTemplateName("my-worker", "my-dpa", buildID),
+			APIVersion: "datadoghq.com/v1alpha2",
+			Kind:       "DatadogPodAutoscaler",
+			WRTName:    "my-dpa",
+			BuildID:    buildID,
+		}
+	}
+
 	hpa := createTestWRT("my-hpa", "my-worker")
 	pdb := createTestPDBWRT("my-pdb", "my-worker")
+	dpa := createTestDPAWRT("my-dpa", "my-worker")
 	depA := makeDeployment("worker-build-a", "build-a")
 	depB := makeDeployment("worker-build-b", "build-b")
 
@@ -5430,6 +5476,12 @@ func TestGetDeleteWorkerResources_SunsetBuildIDs(t *testing.T) {
 			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{withStatus(hpa, "build-a", "build-b")},
 			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
 			expectRefs:     []WorkerResourceRef{hpaRef("build-b")},
+		},
+		{
+			name:           "DatadogPodAutoscaler for a live sunsetting build ID is deleted",
+			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{withStatus(dpa, "build-a", "build-b")},
+			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
+			expectRefs:     []WorkerResourceRef{dpaRef("build-b")},
 		},
 		{
 			name:           "non-autoscaler for a live sunsetting build ID is kept",
