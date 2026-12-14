@@ -3954,6 +3954,35 @@ spec:
               replicas:
                 format: int32
                 type: integer
+              retractedVersions:
+                items:
+                  properties:
+                    buildID:
+                      minLength: 1
+                      type: string
+                    openWorkflow:
+                      default: {}
+                      properties:
+                        strategy:
+                          default: NONE
+                          enum:
+                          - NONE
+                          - MOVE
+                          - TERMINATE
+                          type: string
+                        timeout:
+                          type: string
+                          x-kubernetes-validations:
+                          - message: timeout must not be negative
+                            rule: duration(self) >= duration('0s')
+                      type: object
+                  required:
+                  - buildID
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - buildID
+                x-kubernetes-list-type: map
               rollback:
                 properties:
                   detectionWindowDuration:
@@ -8046,6 +8075,9 @@ spec:
                       format: date-time
                       type: string
                     managedBy:
+                      type: string
+                    retractedSince:
+                      format: date-time
                       type: string
                     status:
                       type: string

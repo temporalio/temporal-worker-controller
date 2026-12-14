@@ -4120,6 +4120,9 @@ spec:
                       type: string
                     managedBy:
                       type: string
+                    retractedSince:
+                      format: date-time
+                      type: string
                     status:
                       type: string
                     taskQueues:

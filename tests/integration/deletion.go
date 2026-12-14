@@ -57,6 +57,16 @@ func runDeletionTests(
 			testInactiveVersionRetirement(t, k8sClient, ts, testNamespace, pinned)
 		})
 	}
+
+	for _, strategy := range []temporaliov1alpha1.OpenWorkflowStrategy{
+		temporaliov1alpha1.OpenWorkflowMove,
+		temporaliov1alpha1.OpenWorkflowTerminate,
+		temporaliov1alpha1.OpenWorkflowNone,
+	} {
+		t.Run("retracted-version/"+string(strategy), func(t *testing.T) {
+			testRetractedVersion(t, k8sClient, ts, testNamespace, strategy)
+		})
+	}
 }
 
 // testDeletionSetsCurrentToUnversioned verifies the core fix: when a WD is deleted,

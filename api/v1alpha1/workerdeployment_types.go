@@ -125,6 +125,16 @@ type WorkerDeploymentSpec struct {
 	// +optional
 	Rollback *RollbackConfig `json:"rollback,omitempty"`
 
+	// RetractedVersions lists versions to retire without waiting for the sunset delays, for
+	// example because they have a security problem. Once a retracted version is no longer
+	// current or ramping and its openWorkflow.timeout has passed, the controller handles its
+	// open pinned workflows per openWorkflow.strategy, scales its Deployment to zero, and
+	// deletes the Deployment and the Temporal version. The rollout target cannot be retracted.
+	// +optional
+	// +listType=map
+	// +listMapKey=buildID
+	RetractedVersions []RetractedVersion `json:"retractedVersions,omitempty"`
+
 	// WorkerOptions configures the worker's connection to Temporal.
 	WorkerOptions WorkerOptions `json:"workerOptions"`
 }
@@ -499,6 +509,12 @@ type DeprecatedWorkerDeploymentVersion struct {
 	// that version).
 	// +optional
 	EligibleForDeletion bool `json:"eligibleForDeletion,omitempty"`
+
+	// RetractedSince is when the controller first saw this version in spec.retractedVersions
+	// while it was Inactive, Draining or Drained. The version's openWorkflow.timeout counts
+	// from this time.
+	// +optional
+	RetractedSince *metav1.Time `json:"retractedSince,omitempty"`
 }
 
 // DefaultVersionUpdateStrategy describes how to cut over new workflow executions
@@ -659,6 +675,47 @@ type SunsetStrategy struct {
 	// +optional
 	// +kubebuilder:default="24h"
 	DeleteDelay *metav1.Duration `json:"deleteDelay"`
+}
+
+// RetractedVersion is a version that the controller retires early.
+type RetractedVersion struct {
+	// BuildID of the version to retire.
+	// +kubebuilder:validation:MinLength=1
+	BuildID string `json:"buildID"`
+
+	// OpenWorkflow sets what happens to pinned workflows still running on the version.
+	// +optional
+	// +kubebuilder:default={}
+	OpenWorkflow OpenWorkflowPolicy `json:"openWorkflow,omitempty"`
+}
+
+// OpenWorkflowStrategy is what the controller does with the open pinned workflows of a
+// retracted version.
+// +kubebuilder:validation:Enum=NONE;MOVE;TERMINATE
+type OpenWorkflowStrategy string
+
+const (
+	// OpenWorkflowNone leaves open workflows on the version, which has no workers once it is retired.
+	OpenWorkflowNone OpenWorkflowStrategy = "NONE"
+	// OpenWorkflowMove pins open workflows to the current version.
+	OpenWorkflowMove OpenWorkflowStrategy = "MOVE"
+	// OpenWorkflowTerminate terminates open workflows.
+	OpenWorkflowTerminate OpenWorkflowStrategy = "TERMINATE"
+)
+
+// OpenWorkflowPolicy sets what happens to the open pinned workflows of a retracted version.
+type OpenWorkflowPolicy struct {
+	// Strategy is what the controller does with the workflows still open when the timeout ends.
+	// +optional
+	// +kubebuilder:default=NONE
+	Strategy OpenWorkflowStrategy `json:"strategy,omitempty"`
+
+	// Timeout is how long open workflows get to finish before the controller moves or
+	// terminates them and retires the version. It counts from the version's retractedSince.
+	// Defaults to 0, which retires the version right away.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="timeout must not be negative"
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
 }
 
 type AllAtOnceRolloutStrategy struct{}

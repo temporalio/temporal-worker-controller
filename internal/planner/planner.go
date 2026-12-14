@@ -73,6 +73,9 @@ type Plan struct {
 	// status this cycle. A WRT with VersionStatuses then cannot tell whether it selects
 	// that version, so the plan neither applies nor deletes its copy of the version.
 	UnknownVersionStatus bool
+	// RetiringVersions are the retracted versions retired this cycle, keyed by build ID.
+	// See getRetiringVersions.
+	RetiringVersions map[string]temporaliov1alpha1.RetractedVersion
 }
 
 // WorkerResourceRef identifies a single rendered WRT resource copy to delete.
@@ -181,6 +184,7 @@ func GeneratePlan(
 	plan.ScaleDeployments = getScaleDeployments(l, k8sState, status, spec, wrts)
 	plan.ShouldCreateDeployment = shouldCreateDeployment(status, maxVersionsIneligibleForDeletion)
 	plan.UpdateDeployments = getUpdateDeployments(k8sState, status, spec, connection)
+	plan.RetiringVersions = getRetiringVersions(status, spec)
 
 	// Determine if we need to start any test workflows
 	plan.TestWorkflows = getTestWorkflows(status, config, workerDeploymentName, gateInput, isGateInputSecret)
@@ -899,6 +903,7 @@ func getDeleteDeployments(
 	foundDeploymentInTemporal bool,
 ) []*appsv1.Deployment {
 	var deleteDeployments []*appsv1.Deployment
+	retiring := getRetiringVersions(status, spec)
 
 	for _, version := range status.DeprecatedVersions {
 		if version.Deployment == nil {
@@ -911,15 +916,22 @@ func getDeleteDeployments(
 			continue
 		}
 
+		// A retiring version is deleted as soon as its scale-down finishes, without the
+		// sunset delays. Execution handles its open workflows before pruning.
+		if _, ok := retiring[version.BuildID]; ok {
+			if foundDeploymentInTemporal && isScaledDown(d) {
+				deleteDeployments = append(deleteDeployments, d)
+			}
+			continue
+		}
+
 		switch version.Status {
 		case temporaliov1alpha1.VersionStatusInactive:
 			// Superseded versions that never received routed traffic never become Drained.
 			// Wait for scale-down to finish; execution checks pinned workflows before pruning.
 			if foundDeploymentInTemporal && status.TargetVersion.BuildID != version.BuildID &&
 				(status.CurrentVersion == nil || status.CurrentVersion.BuildID != version.BuildID) &&
-				d.Spec.Replicas != nil && *d.Spec.Replicas == 0 &&
-				d.Status.ObservedGeneration >= d.Generation && d.Status.Replicas == 0 &&
-				(d.Status.TerminatingReplicas == nil || *d.Status.TerminatingReplicas == 0) {
+				isScaledDown(d) {
 				deleteDeployments = append(deleteDeployments, d)
 			}
 		case temporaliov1alpha1.VersionStatusDrained:
@@ -952,6 +964,13 @@ func getDeleteDeployments(
 	}
 
 	return deleteDeployments
+}
+
+// isScaledDown reports whether d is scaled to zero and has no pods left.
+func isScaledDown(d *appsv1.Deployment) bool {
+	return d.Spec.Replicas != nil && *d.Spec.Replicas == 0 &&
+		d.Status.ObservedGeneration >= d.Generation && d.Status.Replicas == 0 &&
+		(d.Status.TerminatingReplicas == nil || *d.Status.TerminatingReplicas == 0)
 }
 
 // getScaleDeployments determines which deployments should be explicitly scaled and to what size.
@@ -1011,6 +1030,7 @@ func getScaleDeployments(
 	})
 
 	// Scale other versions based on status
+	retiring := getRetiringVersions(status, spec)
 	for _, version := range status.DeprecatedVersions {
 		if version.Deployment == nil {
 			continue
@@ -1018,6 +1038,13 @@ func getScaleDeployments(
 
 		d, exists := k8sState.Deployments[version.BuildID]
 		if !exists {
+			continue
+		}
+
+		if _, ok := retiring[version.BuildID]; ok {
+			if d.Spec.Replicas == nil || *d.Spec.Replicas != 0 {
+				scaleDeployments[version.Deployment] = 0
+			}
 			continue
 		}
 
@@ -1094,8 +1121,8 @@ func getScaleDeployments(
 }
 
 // getSunsetScaleDownBuildIDs returns the build IDs of the versions getScaleDeployments forces
-// to zero: drained versions after the scale-down delay, and inactive versions that are not the
-// rollout target.
+// to zero: drained versions after the scale-down delay, inactive versions that are not the
+// rollout target, and retiring versions.
 func getSunsetScaleDownBuildIDs(
 	status *temporaliov1alpha1.WorkerDeploymentStatus,
 	spec *temporaliov1alpha1.WorkerDeploymentSpec,
@@ -1110,7 +1137,49 @@ func getSunsetScaleDownBuildIDs(
 			buildIDs[version.BuildID] = struct{}{}
 		}
 	}
+	for buildID := range getRetiringVersions(status, spec) {
+		buildIDs[buildID] = struct{}{}
+	}
 	return buildIDs
+}
+
+// getRetiringVersions returns the spec.retractedVersions entries whose versions are retired
+// this cycle, keyed by build ID: deprecated versions whose openWorkflow.timeout has passed
+// since their retractedSince, and Drained ones, which have no open workflows to wait for.
+// A MOVE also waits for a current version to move workflows to that is not retracted itself.
+func getRetiringVersions(
+	status *temporaliov1alpha1.WorkerDeploymentStatus,
+	spec *temporaliov1alpha1.WorkerDeploymentSpec,
+) map[string]temporaliov1alpha1.RetractedVersion {
+	isRetracted := func(buildID string) bool {
+		return slices.ContainsFunc(spec.RetractedVersions, func(rv temporaliov1alpha1.RetractedVersion) bool {
+			return rv.BuildID == buildID
+		})
+	}
+	canMove := status.CurrentVersion != nil && !isRetracted(status.CurrentVersion.BuildID)
+	retiring := map[string]temporaliov1alpha1.RetractedVersion{}
+	for _, rv := range spec.RetractedVersions {
+		i := slices.IndexFunc(status.DeprecatedVersions, func(v *temporaliov1alpha1.DeprecatedWorkerDeploymentVersion) bool {
+			return v.BuildID == rv.BuildID
+		})
+		if i < 0 {
+			continue
+		}
+		version := status.DeprecatedVersions[i]
+		if version.RetractedSince == nil ||
+			version.Status == temporaliov1alpha1.VersionStatusCurrent || version.Status == temporaliov1alpha1.VersionStatusRamping {
+			continue
+		}
+		var timeout time.Duration
+		if rv.OpenWorkflow.Timeout != nil {
+			timeout = rv.OpenWorkflow.Timeout.Duration
+		}
+		if version.Status == temporaliov1alpha1.VersionStatusDrained ||
+			(time.Since(version.RetractedSince.Time) >= timeout && (rv.OpenWorkflow.Strategy != temporaliov1alpha1.OpenWorkflowMove || canMove)) {
+			retiring[rv.BuildID] = rv
+		}
+	}
+	return retiring
 }
 
 // getVersionStatusByBuildID returns the version status of each build ID in status, but takes

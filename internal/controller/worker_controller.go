@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -215,6 +216,14 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			temporaliov1alpha1.ReasonInvalidSpec,
 			fmt.Sprintf("Invalid WorkerDeployment spec: %v", err),
 			err.Error())
+		return ctrl.Result{}, nil
+	}
+
+	// Checked here rather than in the webhook, which cannot compute build IDs.
+	if targetBuildID := k8s.ComputeBuildID(&workerDeploy); slices.ContainsFunc(workerDeploy.Spec.RetractedVersions,
+		func(v temporaliov1alpha1.RetractedVersion) bool { return v.BuildID == targetBuildID }) {
+		msg := fmt.Sprintf("Invalid WorkerDeployment spec: build ID %q is the rollout target and cannot be retracted", targetBuildID)
+		r.recordWarningAndSetBlocked(ctx, &workerDeploy, temporaliov1alpha1.ReasonInvalidSpec, msg, msg)
 		return ctrl.Result{}, nil
 	}
 

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
+	"github.com/temporalio/temporal-worker-controller/internal/k8s"
 	"github.com/temporalio/temporal-worker-controller/internal/planner"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
@@ -231,6 +232,7 @@ type stubWDHandle struct {
 	updateMetaErr    error
 	deleteVersionErr error
 	deletedVersions  []string
+	deleteOptions    []sdkclient.WorkerDeploymentDeleteVersionOptions
 }
 
 func (s *stubWDHandle) Describe(_ context.Context, _ sdkclient.WorkerDeploymentDescribeOptions) (sdkclient.WorkerDeploymentDescribeResponse, error) {
@@ -251,6 +253,7 @@ func (s *stubWDHandle) UpdateVersionMetadata(_ context.Context, _ sdkclient.Work
 
 func (s *stubWDHandle) DeleteVersion(_ context.Context, opts sdkclient.WorkerDeploymentDeleteVersionOptions) (sdkclient.WorkerDeploymentDeleteVersionResponse, error) {
 	s.deletedVersions = append(s.deletedVersions, opts.BuildID)
+	s.deleteOptions = append(s.deleteOptions, opts)
 	return sdkclient.WorkerDeploymentDeleteVersionResponse{}, s.deleteVersionErr
 }
 
@@ -571,6 +574,27 @@ func TestReconcile_InvalidSpec_EmitsEventAndSetsCondition(t *testing.T) {
 	cond := meta.FindStatusCondition(updated.Status.Conditions, temporaliov1alpha1.ConditionProgressing)
 	require.NotNil(t, cond, "Progressing condition should be set")
 	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, temporaliov1alpha1.ReasonInvalidSpec, cond.Reason)
+}
+
+// TestReconcile_RetractedTarget_SetsInvalidSpec checks that retracting the build ID being
+// rolled out blocks reconciliation instead of retiring the version.
+func TestReconcile_RetractedTarget_SetsInvalidSpec(t *testing.T) {
+	twd := makeWD("test-worker", "default", "my-connection")
+	twd.Spec.RetractedVersions = []temporaliov1alpha1.RetractedVersion{{BuildID: k8s.ComputeBuildID(twd)}}
+	tc := makeNoCredsConnection("my-connection", "default", "localhost:7233")
+	r, recorder := newTestReconciler([]client.Object{twd, tc})
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: twd.Namespace},
+	})
+
+	require.NoError(t, err)
+	assertEventEmitted(t, drainEvents(recorder), temporaliov1alpha1.ReasonInvalidSpec)
+	var updated temporaliov1alpha1.WorkerDeployment
+	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Name: twd.Name, Namespace: twd.Namespace}, &updated))
+	cond := meta.FindStatusCondition(updated.Status.Conditions, temporaliov1alpha1.ConditionProgressing)
+	require.NotNil(t, cond)
 	assert.Equal(t, temporaliov1alpha1.ReasonInvalidSpec, cond.Reason)
 }
 
