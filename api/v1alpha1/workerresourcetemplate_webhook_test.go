@@ -1052,9 +1052,20 @@ func TestWorkerResourceTemplate_ValidateCreate_ScalerOnControllerScaledGroupWarn
 	}
 	v := newValidatorNoAPI()
 	v.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(grouped, fixed, scaled).Build()
+	v.RESTMapper = newFakeRESTMapper(
+		schema.GroupVersionKind{Group: "autoscaling", Version: "v2", Kind: "HorizontalPodAutoscaler"},
+		schema.GroupVersionKind{Group: "policy", Version: "v1", Kind: "PodDisruptionBudget"},
+		schema.GroupVersionKind{Group: "datadoghq.com", Version: "v1alpha2", Kind: "DatadogPodAutoscaler"},
+	)
+	v.AllowedKinds = append(v.AllowedKinds, "DatadogPodAutoscaler")
 
 	hpa := validHPAObject()
 	hpa["spec"].(map[string]interface{})["scaleTargetRef"] = map[string]interface{}{}
+	dpa := map[string]interface{}{
+		"apiVersion": "datadoghq.com/v1alpha2",
+		"kind":       "DatadogPodAutoscaler",
+		"spec":       map[string]interface{}{"targetRef": map[string]interface{}{}},
+	}
 	pdb := map[string]interface{}{
 		"apiVersion": "policy/v1",
 		"kind":       "PodDisruptionBudget",
@@ -1072,6 +1083,7 @@ func TestWorkerResourceTemplate_ValidateCreate_ScalerOnControllerScaledGroupWarn
 		"only the autoscaled group":      {wdName: "grouped", template: hpa, groups: []string{"parse"}},
 		"draining versions only":         {wdName: "grouped", template: hpa, versionStatuses: []temporaliov1alpha1.VersionStatus{temporaliov1alpha1.VersionStatusDraining}},
 		"not an autoscaler":              {wdName: "grouped", template: pdb},
+		"DatadogPodAutoscaler":           {wdName: "grouped", template: dpa, wantWarns: []string{`worker group "workflows" of WorkerDeployment "grouped" sets replicas`}},
 		"no groups, replicas set":        {wdName: "fixed", template: hpa, wantWarns: []string{`WorkerDeployment "fixed" sets replicas`}},
 		"no groups, no replicas":         {wdName: "scaled", template: hpa},
 	} {

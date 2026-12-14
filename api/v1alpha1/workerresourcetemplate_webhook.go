@@ -223,7 +223,7 @@ func (v *WorkerResourceTemplateValidator) validate(ctx context.Context, oldWRT, 
 // and about each group an autoscaler template would scale while the controller also sets its
 // replicas. Neither is an error, since the WorkerDeployment may change after the WRT.
 func (v *WorkerResourceTemplateValidator) groupWarnings(ctx context.Context, wrt *WorkerResourceTemplate) admission.Warnings {
-	scaler := hasScaleTargetRef(wrt.Spec.Template.Raw) && selectsControllerScaledStatus(&wrt.Spec)
+	scaler := isReplicaAutoscaler(wrt.Spec.Template.Raw) && selectsControllerScaledStatus(&wrt.Spec)
 	if v.Client == nil || (len(wrt.Spec.WorkerGroups) == 0 && !scaler) {
 		return nil
 	}
@@ -264,15 +264,24 @@ func selectsControllerScaledStatus(spec *WorkerResourceTemplateSpec) bool {
 		spec.SelectsVersionStatus(VersionStatusCurrent)
 }
 
-// hasScaleTargetRef reports whether a raw template's spec has a scaleTargetRef at any depth.
-func hasScaleTargetRef(raw []byte) bool {
+// isReplicaAutoscaler reports whether a raw template drives the Deployment's replica count:
+// it has a scaleTargetRef at any depth, or it is a DatadogPodAutoscaler with spec.targetRef.
+// It mirrors k8s.HasScaleTarget, which this package can't import.
+func isReplicaAutoscaler(raw []byte) bool {
 	var obj struct {
-		Spec map[string]interface{} `json:"spec"`
+		APIVersion string                 `json:"apiVersion"`
+		Kind       string                 `json:"kind"`
+		Spec       map[string]interface{} `json:"spec"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return false
 	}
-	return containsKey(obj.Spec, "scaleTargetRef")
+	if containsKey(obj.Spec, "scaleTargetRef") {
+		return true
+	}
+	_, hasTargetRef := obj.Spec["targetRef"]
+	return hasTargetRef && schema.FromAPIVersionAndKind(obj.APIVersion, obj.Kind).GroupKind() ==
+		schema.GroupKind{Group: "datadoghq.com", Kind: "DatadogPodAutoscaler"}
 }
 
 func containsKey(obj map[string]interface{}, key string) bool {
