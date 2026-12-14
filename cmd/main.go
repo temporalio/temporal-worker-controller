@@ -7,8 +7,10 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	internalcontroller "github.com/temporalio/temporal-worker-controller/internal/controller"
@@ -44,11 +46,15 @@ func main() {
 	var metricsAddr string
 	var enableLeaderElection bool
 	var probeAddr string
+	var webhookPort int
 	var watchNamespaces string
 	var webhookCertDir string
 	var webhookCertName string
 	var webhookKeyName string
 	wrtHPAMatchLabelsStripTemporalPrefix := config.GetWRTHPAMatchLabelsStripTemporalPrefix()
+	var serviceAccountTokenPath string
+	serviceAccountTokenPathsByHost := make(map[string]string)
+	defaultRollbackDetectionWindow := os.Getenv(config.DefaultRollbackDetectionWindowEnvKey)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -58,6 +64,7 @@ func main() {
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
+	flag.IntVar(&webhookPort, "webhook-port", 9443, "The port the webhook server binds to (1-65535).")
 	flag.StringVar(&webhookCertDir, "webhook-cert-dir", "",
 		"Directory containing the webhook server's TLS certificate and key. "+
 			"If empty, controller-runtime's default (/tmp/k8s-webhook-server/serving-certs) is used.")
@@ -70,6 +77,30 @@ func main() {
 		"wrt-hpa-match-labels-strip-temporal-prefix",
 		wrtHPAMatchLabelsStripTemporalPrefix,
 		"Remove the temporal_ prefix from auto-injected WorkerResourceTemplate HPA external metric matchLabels.",
+	)
+	flag.StringVar(&serviceAccountTokenPath, "service-account-token-path", "",
+		"Shared controller token file for endpoints without a specific file. "+
+			"If neither token flag is set, uses the controller pod's Kubernetes API token.")
+	flag.Func("service-account-token-path-for-host",
+		"Controller token file for an exact spec.hostPort value, in hostPort=path format. Repeat for each endpoint.",
+		func(value string) error {
+			hostPort, path, ok := strings.Cut(value, "=")
+			if !ok || hostPort == "" || strings.ContainsAny(hostPort, " \t\r\n") || strings.TrimSpace(path) == "" {
+				return fmt.Errorf("expected hostPort=path")
+			}
+			if _, exists := serviceAccountTokenPathsByHost[hostPort]; exists {
+				return fmt.Errorf("token file already configured for %q", hostPort)
+			}
+			serviceAccountTokenPathsByHost[hostPort] = path
+			return nil
+		},
+	)
+	flag.StringVar(
+		&defaultRollbackDetectionWindow,
+		"default-rollback-detection-window",
+		defaultRollbackDetectionWindow,
+		"Rollback detection window (e.g. 24h) for WorkerDeployments that don't set spec.rollback.detectionWindowDuration. "+
+			"Defaults to the "+config.DefaultRollbackDetectionWindowEnvKey+" environment variable; if both are empty, the built-in default of 1h is used.",
 	)
 	opts := zap.Options{
 		Development: true,
@@ -101,6 +132,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	webhookOptions, err := newWebhookOptions(webhookPort, webhookCertDir, webhookCertName, webhookKeyName)
+	if err != nil {
+		setupLog.Error(err, "invalid webhook port")
+		os.Exit(1)
+	}
+
 	managerOptions := ctrl.Options{
 		Scheme: scheme,
 		Cache:  cacheOptions,
@@ -123,13 +160,7 @@ func main() {
 		// LeaderElectionReleaseOnCancel: true,
 	}
 
-	if webhookCertDir != "" {
-		managerOptions.WebhookServer = webhook.NewServer(webhook.Options{
-			CertDir:  webhookCertDir,
-			CertName: webhookCertName,
-			KeyName:  webhookKeyName,
-		})
-	}
+	managerOptions.WebhookServer = webhook.NewServer(webhookOptions)
 
 	cfg := ctrl.GetConfigOrDie()
 	mgr, err := ctrl.NewManager(cfg, managerOptions)
@@ -159,7 +190,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	c, err := controller.New(mgr,
+	controllerOpts := []controller.Option{
 		controller.WithControllerIdentity(identityPrefix, string(identityNamespace.UID)),
 		controller.WithLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 			AddSource:   false,
@@ -168,8 +199,21 @@ func main() {
 		})))),
 		controller.WithDisableClusterConnections(namespaceScoped),
 		controller.WithWRTHPAMatchLabelsStripTemporalPrefix(wrtHPAMatchLabelsStripTemporalPrefix),
+		controller.WithServiceAccountTokenPath(serviceAccountTokenPath),
+		controller.WithServiceAccountTokenPathsByHost(serviceAccountTokenPathsByHost),
 		controller.WithWRTAllowedKinds(temporaliov1alpha1.AllowedKindsFromEnv()),
-	)
+	}
+	rollbackWindow, err := config.ParseDefaultRollbackDetectionWindow(defaultRollbackDetectionWindow)
+	if err != nil {
+		setupLog.Error(err, "invalid default rollback detection window; set --default-rollback-detection-window or "+
+			config.DefaultRollbackDetectionWindowEnvKey+" to a non-negative Go duration such as 24h")
+		os.Exit(1)
+	}
+	if rollbackWindow != nil {
+		controllerOpts = append(controllerOpts, controller.WithDefaultRollbackDetectionWindow(*rollbackWindow))
+	}
+
+	c, err := controller.New(mgr, controllerOpts...)
 	if err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkerDeployment")
 		os.Exit(1)
@@ -197,7 +241,8 @@ func main() {
 		setupLog.Error(err, "unable to create webhook", "webhook", "WorkerResourceTemplate")
 		os.Exit(1)
 	}
-	if err := (&temporaliov1alpha1.WorkerDeployment{}).SetupWebhookWithManager(mgr); err != nil {
+	wdValidator := &temporaliov1alpha1.WorkerDeploymentValidator{DefaultRollbackDetectionWindow: rollbackWindow}
+	if err := wdValidator.SetupWebhookWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create webhook", "webhook", "WorkerDeployment")
 		os.Exit(1)
 	}
@@ -217,4 +262,18 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+func newWebhookOptions(port int, certDir, certName, keyName string) (webhook.Options, error) {
+	if port < 1 || port > 65535 {
+		return webhook.Options{}, fmt.Errorf("webhook port must be between 1 and 65535, got %d", port)
+	}
+
+	options := webhook.Options{Port: port}
+	if certDir != "" {
+		options.CertDir = certDir
+		options.CertName = certName
+		options.KeyName = keyName
+	}
+	return options, nil
 }

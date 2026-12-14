@@ -1,0 +1,31 @@
+# The same worker under a new build ID (E2E_VERSION=v2), to roll out over v1.
+apiVersion: temporal.io/v1alpha1
+kind: WorkerDeployment
+metadata:
+  name: worker
+spec:
+  workerOptions:
+    connectionRef:
+      name: temporal
+    temporalNamespace: default
+  rollout:
+    strategy: AllAtOnce
+  sunset:
+    scaledownDelay: 1h
+    deleteDelay: 1h
+  deployment:
+    template:
+      spec:
+        containers:
+          - name: main
+            image: worker-controller-e2e-worker:e2e
+            readinessProbe:
+              httpGet:
+                port: 8080
+            env:
+              - name: TEMPORAL_TASK_QUEUE
+                valueFrom:
+                  fieldRef:
+                    fieldPath: metadata.namespace
+              - name: E2E_VERSION
+                value: v2

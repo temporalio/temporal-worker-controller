@@ -1,3 +1,7 @@
+{{- $connection := .Values.connection | default dict -}}
+{{- $connectionToken := $connection.serviceAccountToken | default dict -}}
+{{- $connectionTokenMountPath := $connectionToken.mountPath | default "/var/run/secrets/temporal.io/serviceaccount" -}}
+{{- $connectionTokenEndpoints := $connectionToken.endpoints | default list -}}
 {{- if .Values.namespace.create -}}
 apiVersion: v1
 kind: Namespace
@@ -103,6 +107,10 @@ spec:
           value: {{ join "," $allKinds | quote }}
         - name: WRT_HPA_MATCH_LABELS_STRIP_TEMPORAL_PREFIX
           value: {{ .Values.workerResourceTemplate.hpaMatchLabelsStripTemporalPrefix | quote }}
+        {{- with .Values.rollback.defaultDetectionWindowDuration }}
+        - name: CONTROLLER_DEFAULT_ROLLBACK_DETECTION_WINDOW
+          value: {{ . | quote }}
+        {{- end }}
         {{- with .Values.rbac.restrictWatchNamespaces }}
         - name: WATCH_NAMESPACES
           value: {{ join "," . | quote }}
@@ -119,7 +127,21 @@ spec:
         - "--metrics-bind-address=127.0.0.1:{{ .Values.metrics.port }}"
         {{- end }}
         {{- end }}
-        - "--health-probe-bind-address=:8081"
+        {{- if .Values.webhook.port }}
+        - "--webhook-port={{ .Values.webhook.port }}"
+        {{- end }}
+        - "--health-probe-bind-address=:{{ .Values.metrics.healthPort }}"
+        {{- if $connectionToken.audience }}
+        - {{ printf "--service-account-token-path=%s/token" $connectionTokenMountPath | quote }}
+        {{- end }}
+        {{- $configuredEndpoints := dict }}
+        {{- range $index, $endpoint := $connectionTokenEndpoints }}
+        {{- if hasKey $configuredEndpoints $endpoint.hostPort }}
+        {{- fail (printf "duplicate connection.serviceAccountToken.endpoints hostPort %q" $endpoint.hostPort) }}
+        {{- end }}
+        {{- $_ := set $configuredEndpoints $endpoint.hostPort true }}
+        - {{ printf "--service-account-token-path-for-host=%s=%s/token-%d" $endpoint.hostPort $connectionTokenMountPath $index | quote }}
+        {{- end }}
         ports:
           - containerPort: {{ .Values.webhook.port }}
             name: webhook-server
@@ -133,6 +155,11 @@ spec:
           - mountPath: {{ .Values.webhook.certDir }}
             name: cert
             readOnly: true
+          {{- if or $connectionToken.audience $connectionTokenEndpoints }}
+          - name: temporal-sa-token
+            mountPath: {{ $connectionTokenMountPath | quote }}
+            readOnly: true
+          {{- end }}
         {{- with .Values.extraVolumeMounts }}
           {{- toYaml . | nindent 10 }}
         {{- end }}
@@ -149,13 +176,13 @@ spec:
         livenessProbe:
           httpGet:
             path: /healthz
-            port: 8081
+            port: {{ .Values.metrics.healthPort }}
           initialDelaySeconds: 15
           periodSeconds: 20
         readinessProbe:
           httpGet:
             path: /readyz
-            port: 8081
+            port: {{ .Values.metrics.healthPort }}
           initialDelaySeconds: 5
           periodSeconds: 10
         resources:
@@ -178,7 +205,7 @@ spec:
         image: {{ include "temporal-worker-controller.kubeRBACProxyImage" . | quote }}
         imagePullPolicy: {{ .Values.kubeRBACProxy.image.pullPolicy }}
         args:
-          - "--secure-listen-address=0.0.0.0:8443"
+          - "--secure-listen-address=0.0.0.0:{{ .Values.kubeRBACProxy.port }}"
           - --upstream=http://127.0.0.1:{{ .Values.metrics.port }}/
           - "--logtostderr=true"
           - "--v=0"
@@ -186,7 +213,7 @@ spec:
           {{- toYaml . | nindent 10 }}
         {{- end }}
         ports:
-          - containerPort: 8443
+          - containerPort: {{ .Values.kubeRBACProxy.port }}
             protocol: TCP
             name: https
         {{- with .Values.kubeRBACProxy.volumeMounts }}
@@ -196,11 +223,34 @@ spec:
         resources:
           {{- toYaml .Values.kubeRBACProxy.resources | nindent 10 }}
       {{- end }}
+      {{- with .Values.hostNetwork }}
+      hostNetwork: {{ . }}
+      {{- end }}
+      {{- with .Values.dnsPolicy }}
+      dnsPolicy: {{ . }}
+      {{- end }}
       volumes:
         - name: cert
           secret:
             defaultMode: 420
             secretName: {{ .Values.webhook.certSecretName }}
+        {{- if or $connectionToken.audience $connectionTokenEndpoints }}
+        - name: temporal-sa-token
+          projected:
+            sources:
+              {{- if $connectionToken.audience }}
+              - serviceAccountToken:
+                  audience: {{ $connectionToken.audience | quote }}
+                  expirationSeconds: {{ $connectionToken.expirationSeconds }}
+                  path: token
+              {{- end }}
+              {{- range $index, $endpoint := $connectionTokenEndpoints }}
+              - serviceAccountToken:
+                  audience: {{ $endpoint.audience | quote }}
+                  expirationSeconds: {{ $connectionToken.expirationSeconds }}
+                  path: token-{{ $index }}
+              {{- end }}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

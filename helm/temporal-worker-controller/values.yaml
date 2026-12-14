@@ -61,6 +61,24 @@ serviceAccount:
   # If not set and create is true, a name is generated.
   name:
 
+# Settings for the controller's connections to Temporal.
+connection:
+  # Projects a token for the controller to use with Connection and ClusterConnection
+  # resources whose spec.serviceAccountToken is set. This is for self-hosted Temporal
+  # servers that validate Kubernetes ServiceAccount tokens with a ClaimMapper.
+  serviceAccountToken:
+    # Audience for the shared token. With neither an audience nor endpoints set,
+    # the controller uses its pod's default Kubernetes API token.
+    audience: ""
+    # Requested lifetime for all projected tokens in seconds.
+    # Kubernetes may issue a shorter token.
+    expirationSeconds: 3600 # @schema minimum:600; maximum:31536000
+    # Directory where the chart mounts the shared and endpoint-specific token files.
+    mountPath: /var/run/secrets/temporal.io/serviceaccount
+    # Each endpoint token has a hostPort matching spec.hostPort and its own audience.
+    # @schema items.type:object; items.required:[hostPort,audience]; items.properties.hostPort.type:string; items.properties.hostPort.minLength:1; items.properties.audience.type:string; items.properties.audience.minLength:1
+    endpoints: []
+
 # For common cases that do not require escalating privileges it is recommended to ensure that
 # all your Pods/Containers are restrictive.
 # More info: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
@@ -122,6 +140,7 @@ authProxy:
 metrics:
   enabled: true
   port: 8080 # @schema minimum:1; maximum:65535
+  healthPort: 8081 # @schema minimum:1; maximum:65535
   # Set to true if you want your controller-manager to expose the /metrics
   # endpoint w/o any authn/z.
   #
@@ -149,6 +168,16 @@ webhook:
   port: 9443 # @schema minimum:1; maximum:65535
   certDir: /tmp/k8s-webhook-server/serving-certs
   certSecretName: webhook-server-cert
+
+# Rollback detection defaults for all WorkerDeployments.
+rollback:
+  # defaultDetectionWindowDuration is the rollback detection window, as a Go
+  # duration (e.g. "24h"), for WorkerDeployments that don't set
+  # spec.rollback.detectionWindowDuration. "0s" turns rollback detection off
+  # for them. Empty uses the built-in default of 1h. Keep it within the
+  # WorkerDeployments' sunset.scaledownDelay + sunset.deleteDelay (25h by
+  # default), after which drained versions are deleted.
+  defaultDetectionWindowDuration: ""
 
 # Configuration for WorkerResourceTemplate objects.
 workerResourceTemplate:
@@ -220,6 +249,15 @@ prometheus:
 
 nodeSelector: {}
 
+# Change `hostNetwork` to `true` when you want the pod to share its host's network namespace.
+# Useful for situations like when you end up dealing with a custom CNI over Amazon EKS.
+hostNetwork: false
+
+# `dnsPolicy` determines the manner in which DNS resolution happens in the cluster.
+# In case of `hostNetwork: true`, usually, the `dnsPolicy` is suitable to be `ClusterFirstWithHostNet`.
+# For further reference: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-s-dns-policy.
+dnsPolicy: ClusterFirst # @schema type:string; enum:["ClusterFirst","ClusterFirstWithHostNet","Default"]
+
 tolerations: []
 
 # extraEnv adds Kubernetes EnvVar entries to the manager container. Each entry
@@ -280,6 +318,7 @@ kubeRBACProxy:
   # Overrides the global containerSecurityContext for this sidecar only.
   # When empty, the global containerSecurityContext remains the fallback.
   containerSecurityContext: {}
+  port: 8443 # @schema minimum:1; maximum:65535
   resources:
     limits:
       cpu: 500m

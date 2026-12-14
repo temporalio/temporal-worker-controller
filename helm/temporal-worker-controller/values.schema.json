@@ -52,6 +52,53 @@
       },
       "type": "object"
     },
+    "connection": {
+      "description": "Settings for the controller's connections to Temporal.",
+      "properties": {
+        "serviceAccountToken": {
+          "description": "Projects a token for the controller to use with Connection and ClusterConnection\nresources whose spec.serviceAccountToken is set. This is for self-hosted Temporal\nservers that validate Kubernetes ServiceAccount tokens with a ClaimMapper.",
+          "properties": {
+            "audience": {
+              "description": "Audience for the shared token. With neither an audience nor endpoints set,\nthe controller uses its pod's default Kubernetes API token.",
+              "type": "string"
+            },
+            "endpoints": {
+              "description": "Each endpoint token has a hostPort matching spec.hostPort and its own audience.",
+              "items": {
+                "properties": {
+                  "audience": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "hostPort": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "hostPort",
+                  "audience"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "expirationSeconds": {
+              "description": "Requested lifetime for all projected tokens in seconds.\nKubernetes may issue a shorter token.",
+              "maximum": 31536000,
+              "minimum": 600,
+              "type": "integer"
+            },
+            "mountPath": {
+              "description": "Directory where the chart mounts the shared and endpoint-specific token files.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "containerSecurityContext": {
       "description": "containerSecurityContext overrides the default container-level securityContext for both\nthe manager and kube-rbac-proxy containers when set. If empty (default), the chart uses\nthe legacy behavior (allowPrivilegeEscalation: false + capabilities.drop: ALL).\nExample for restricted Pod Security Standards / Kyverno compliance:\n  containerSecurityContext:\n    allowPrivilegeEscalation: false\n    readOnlyRootFilesystem: true\n    runAsGroup: 65532\n    seccompProfile:\n      type: RuntimeDefault\n    capabilities:\n      drop:\n        - \"ALL\"",
       "type": "object"
@@ -59,6 +106,15 @@
     "defaultPodAntiAffinity": {
       "description": "Render the default podAntiAffinity when affinity is empty. Set to false to render no\naffinity at all, e.g. when relying on topologySpreadConstraints only.",
       "type": "boolean"
+    },
+    "dnsPolicy": {
+      "description": "`dnsPolicy` determines the manner in which DNS resolution happens in the cluster.\nIn case of `hostNetwork: true`, usually, the `dnsPolicy` is suitable to be `ClusterFirstWithHostNet`.\nFor further reference: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-s-dns-policy.",
+      "enum": [
+        "ClusterFirst",
+        "ClusterFirstWithHostNet",
+        "Default"
+      ],
+      "type": "string"
     },
     "extraEnv": {
       "description": "extraEnv adds Kubernetes EnvVar entries to the manager container. Each entry\nneeds a name and either a literal value or a valueFrom source\n(secretKeyRef / configMapKeyRef). The Go runtime, gRPC (Temporal SDK), and\nnet/http (controller-runtime / client-go) honor standard proxy variables.\n\nUse extraVolumes/extraVolumeMounts together with SSL_CERT_FILE to trust a\nprivate CA. The controller verifies the Temporal server certificate against\nthe system trust store; Go reads SSL_CERT_FILE.\n\nextraEnv:\n  - name: HTTP_PROXY\n    value: \"http://proxy.corp.example.com:8080\"\n  - name: HTTPS_PROXY\n    value: \"http://proxy.corp.example.com:8080\"\n  - name: NO_PROXY\n    value: \"localhost,127.0.0.1,.svc,.cluster.local,10.0.0.0/8\"\n  - name: SSL_CERT_FILE\n    value: /etc/ssl/custom-ca/ca.crt\n  - name: API_TOKEN\n    valueFrom:\n      secretKeyRef:\n        name: controller-secrets\n        key: api-token",
@@ -98,6 +154,10 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "hostNetwork": {
+      "description": "Change `hostNetwork` to `true` when you want the pod to share its host's network namespace.\nUseful for situations like when you end up dealing with a custom CNI over Amazon EKS.",
+      "type": "boolean"
     },
     "image": {
       "properties": {
@@ -173,6 +233,11 @@
           },
           "type": "object"
         },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
         "resources": {
           "properties": {
             "limits": {
@@ -218,6 +283,11 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "healthPort": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
         },
         "port": {
           "maximum": 65535,
@@ -327,6 +397,16 @@
             }
           },
           "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "rollback": {
+      "description": "Rollback detection defaults for all WorkerDeployments.",
+      "properties": {
+        "defaultDetectionWindowDuration": {
+          "description": "defaultDetectionWindowDuration is the rollback detection window, as a Go\nduration (e.g. \"24h\"), for WorkerDeployments that don't set\nspec.rollback.detectionWindowDuration. \"0s\" turns rollback detection off\nfor them. Empty uses the built-in default of 1h. Keep it within the\nWorkerDeployments' sunset.scaledownDelay + sunset.deleteDelay (25h by\ndefault), after which drained versions are deleted.",
+          "type": "string"
         }
       },
       "type": "object"

@@ -1,0 +1,16 @@
+image:
+  repository: temporal-worker-controller
+  tag: e2e
+  pullPolicy: IfNotPresent
+webhook:
+  enabled: true
+certmanager:
+  enabled: true
+workerResourceTemplate:
+  allowedResources:
+    - kinds: ["HorizontalPodAutoscaler"]
+      apiGroups: ["autoscaling"]
+      resources: ["horizontalpodautoscalers"]
+    - kinds: ["ScaledObject"]
+      apiGroups: ["keda.sh"]
+      resources: ["scaledobjects"]

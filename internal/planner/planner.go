@@ -14,7 +14,6 @@ import (
 
 	"github.com/go-logr/logr"
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
-	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	appsv1 "k8s.io/api/apps/v1"
@@ -161,6 +160,9 @@ type WorkflowConfig struct {
 type Config struct {
 	// RolloutStrategy to use
 	RolloutStrategy temporaliov1alpha1.RolloutStrategy
+	// RollbackDetectionWindow is how recently a previously current version must have stopped being
+	// current for a return to it to be treated as a rollback. Zero disables rollback detection.
+	RollbackDetectionWindow time.Duration
 	// WRTHPAMatchLabelsStripTemporalPrefix removes the "temporal_" prefix from
 	// controller-managed external metric matchLabels.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
@@ -198,7 +200,7 @@ func GeneratePlan(
 
 	// Add delete/scale operations based on version status
 	plan.DeleteDeployments = getDeleteDeployments(k8sState, status, spec, foundDeploymentInTemporal)
-	plan.ScaleDeployments = getScaleDeployments(l, k8sState, status, spec)
+	plan.ScaleDeployments = getScaleDeployments(l, k8sState, status, spec, wrts)
 	createGroups, err := getCreateDeploymentWorkerGroups(k8sState, status, spec, maxVersionsIneligibleForDeletion)
 	if err != nil {
 		return nil, err
@@ -589,19 +591,22 @@ func updateDeploymentConnectionIfStale(d *appsv1.Deployment, connection temporal
 }
 
 // updateDeploymentWithConnection updates an existing deployment in-place to match a new ConnectionSpec.
-// It rewrites the controller-managed connection env vars and the mTLS volume/mount, adding and removing them as needed,
-// So switching auth mode (mTLS <-> API key or to/from no-credentials) yields a fully-configured pod.
+// It rewrites the controller-managed connection env vars and volumes, adding and removing them as needed,
+// so switching auth mode (mTLS, API key, service account token, or no credentials) yields a fully-configured pod.
 // It operates on the deployment's own pod template, so each version keeps its own image.
 func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection temporaliov1alpha1.ConnectionSpec) {
 	// Update the connection spec hash annotation
 	deployment.Spec.Template.Annotations[k8s.ConnectionSpecHashAnnotation] = k8s.ComputeConnectionSpecHash(connection)
 
 	tlsServerName := connection.TLSServerName()
-	mtls := connection.MutualTLSSecretRef != nil
-	apiKey := !mtls && connection.APIKeySecretRef != nil
+	authMode := connection.AuthMode()
+	mtls := authMode == temporaliov1alpha1.AuthModeTLS
+	apiKey := authMode == temporaliov1alpha1.AuthModeAPIKey
+	saToken := authMode == temporaliov1alpha1.AuthModeServiceAccountToken
 	// TLSCACertSecretName is mutually exclusive with MutualTLSSecretRef (enforced by
 	// ConnectionSpec's CEL validation) -- mTLS bundles its own CA into that secret's ca.crt
-	// key instead, see ConnectionTLSConfig.CACertSecretRef.
+	// key instead, see ConnectionTLSConfig.CACertSecretRef. API key and service account
+	// token auth can both use it.
 	caCertSecretName := connection.TLSCACertSecretName()
 
 	for i := range deployment.Spec.Template.Spec.Containers {
@@ -615,7 +620,7 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSServerName)
 		}
 
-		if mtls || caCertSecretName != "" {
+		if mtls || caCertSecretName != "" || saToken {
 			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLS, "true")
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLS)
@@ -644,6 +649,14 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalAPIKey)
 		}
+
+		if saToken {
+			container.Env = setEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile, k8s.TemporalSATokenPath)
+			container.VolumeMounts = k8s.EnsureSATokenVolumeMount(container.VolumeMounts)
+		} else {
+			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile)
+			container.VolumeMounts = k8s.RemoveSATokenVolumeMount(container.VolumeMounts)
+		}
 	}
 
 	if mtls {
@@ -657,6 +670,12 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 		deployment.Spec.Template.Spec.Volumes = k8s.EnsureTLSCAVolume(deployment.Spec.Template.Spec.Volumes, caCertSecretName)
 	} else {
 		deployment.Spec.Template.Spec.Volumes = k8s.RemoveTLSCAVolume(deployment.Spec.Template.Spec.Volumes)
+	}
+
+	if saToken {
+		deployment.Spec.Template.Spec.Volumes = k8s.EnsureSATokenVolume(deployment.Spec.Template.Spec.Volumes, connection.ServiceAccountToken)
+	} else {
+		deployment.Spec.Template.Spec.Volumes = k8s.RemoveSATokenVolume(deployment.Spec.Template.Spec.Volumes)
 	}
 }
 
@@ -991,6 +1010,7 @@ func getScaleDeployments(
 	k8sState *k8s.DeploymentState,
 	status *temporaliov1alpha1.WorkerDeploymentStatus,
 	spec *temporaliov1alpha1.WorkerDeploymentSpec,
+	wrts []temporaliov1alpha1.WorkerResourceTemplate,
 ) map[*corev1.ObjectReference]uint32 {
 	scaleDeployments := make(map[*corev1.ObjectReference]uint32)
 
@@ -1033,6 +1053,16 @@ func getScaleDeployments(
 		}
 	}
 
+	// Whether a WRT for the group has a scaler that brings a Draining version up from 0
+	// replicas on its own, such as KEDA with minReplicaCount 0.
+	drainingScalesFromZero := func(group string) bool {
+		return slices.ContainsFunc(wrts, func(w temporaliov1alpha1.WorkerResourceTemplate) bool {
+			return w.Spec.SelectsWorkerGroup(group) &&
+				w.Spec.SelectsVersionStatus(temporaliov1alpha1.VersionStatusDraining) &&
+				k8s.ScalesFromZero(w.Spec.Template.Raw)
+		})
+	}
+
 	// Scale other versions based on status
 	for _, version := range status.DeprecatedVersions {
 		for group, d := range k8sState.VersionDeployments(version.BuildID) {
@@ -1047,7 +1077,7 @@ func getScaleDeployments(
 					drainingReplicas = &r
 				}
 			}
-			scaleDeprecatedDeployment(l, scaleDeployments, version, d, ref, status.TargetVersion.BuildID, spec.SunsetStrategy.ScaledownDelay, replicas, drainingReplicas)
+			scaleDeprecatedDeployment(l, scaleDeployments, version, d, ref, status.TargetVersion.BuildID, spec.SunsetStrategy.ScaledownDelay, replicas, drainingReplicas, drainingScalesFromZero(group))
 		}
 	}
 
@@ -1064,8 +1094,9 @@ func groupDeploymentRef(defaultRef *corev1.ObjectReference, group string, d *app
 }
 
 // scaleDeprecatedDeployment applies the sunset scaling rules to one group's deployment of a
-// deprecated version. specReplicas is nil when a scaler manages the group, and drainingReplicas
-// is nil unless drainingDeployment.replicas applies to it.
+// deprecated version. specReplicas is nil when a scaler manages the group, drainingReplicas
+// is nil unless drainingDeployment.replicas applies to it, and drainingScalesFromZero reports
+// whether a WRT scaler for the group wakes a Draining version from 0 on its own.
 func scaleDeprecatedDeployment(
 	l logr.Logger,
 	scaleDeployments map[*corev1.ObjectReference]uint32,
@@ -1076,6 +1107,7 @@ func scaleDeprecatedDeployment(
 	scaledownDelay *metav1.Duration,
 	specReplicas *int32,
 	drainingReplicas *int32,
+	drainingScalesFromZero bool,
 ) {
 	switch version.Status {
 	case temporaliov1alpha1.VersionStatusInactive:
@@ -1091,11 +1123,14 @@ func scaleDeprecatedDeployment(
 		scaleToSpecReplicas(scaleDeployments, d, ref, specReplicas)
 	case temporaliov1alpha1.VersionStatusDraining:
 		// When drainingDeployment.replicas is set, keep the version at that count.
-		// This also repairs a draining version that was scaled to 0.
 		if drainingReplicas != nil {
 			if d.Spec.Replicas == nil || *d.Spec.Replicas != *drainingReplicas {
 				scaleDeployments[ref] = uint32(*drainingReplicas)
 			}
+			return
+		}
+		// A scale-from-zero scaler wakes the version itself when its pinned workflows have tasks.
+		if specReplicas == nil && drainingScalesFromZero {
 			return
 		}
 		scaleDrainingBackUp(l, scaleDeployments, version, d, ref, specReplicas)
@@ -1460,23 +1495,42 @@ func isRollbackScenario(
 		return false
 	}
 
-	// The target version was last current more than an hour ago, making it too old to trust immediate rollback
-	if time.Since(*targetVersionInfo.LastCurrentTime) > defaults.RollbackMaxVersionAge {
-		l.Info("Skipping rollback: the version's last current time exceeds the max rollback version age",
-			"targetBuildID", status.TargetVersion.BuildID,
-			"lastCurrentTime", targetVersionInfo.LastCurrentTime,
-			"maxVersionAge", defaults.RollbackMaxVersionAge)
+	// Rollback detection is disabled with a zero window
+	window := config.RollbackDetectionWindow
+	if window <= 0 {
 		return false
 	}
 
-	// The target version was current in the last 1h, so rollback immediately
-	l.Info("Detected rollback scenario using LastCurrentTime. "+
+	// The target version stopped being current outside the detection window, making it too old to trust immediate rollback
+	deactivatedAt := stoppedBeingCurrentAt(targetVersionInfo)
+	if time.Since(deactivatedAt) > window {
+		l.Info("Skipping rollback: the version stopped being current outside the rollback detection window",
+			"targetBuildID", status.TargetVersion.BuildID,
+			"lastCurrentTime", targetVersionInfo.LastCurrentTime,
+			"lastDeactivationTime", targetVersionInfo.LastDeactivationTime,
+			"detectionWindow", window)
+		return false
+	}
+
+	// The target version stopped being current within the detection window, so rollback immediately
+	l.Info("Detected rollback scenario. "+
 		"Warning: Auto-upgrade workflows that upgraded from a previous version to the current version may fail during this rollback, "+
 		"as they may not handle downgrades properly. Monitor workflow executions for failures.",
 		"targetBuildID", status.TargetVersion.BuildID,
-		"lastCurrentTime", targetVersionInfo.LastCurrentTime)
+		"lastCurrentTime", targetVersionInfo.LastCurrentTime,
+		"lastDeactivationTime", targetVersionInfo.LastDeactivationTime)
 
 	return true
+}
+
+// stoppedBeingCurrentAt returns when a previously current version stopped being current: its
+// LastDeactivationTime, or LastCurrentTime when the server doesn't report a deactivation. The
+// caller must check that LastCurrentTime is set.
+func stoppedBeingCurrentAt(v *temporal.VersionInfo) time.Time {
+	if v.LastDeactivationTime != nil {
+		return *v.LastDeactivationTime
+	}
+	return *v.LastCurrentTime
 }
 
 // handleProgressiveRollout handles the progressive rollout strategy logic

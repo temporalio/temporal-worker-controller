@@ -322,7 +322,14 @@ spec:
             workerDeploymentBuildId: ""
 ```
 
-A non-empty value for `namespace`, `workerDeploymentName`, or `workerDeploymentBuildId` is rejected by the validating webhook. Keep `minReplicaCount` at 1 or higher unless the `WorkerResourceTemplate` sets `versionStatuses: [Ramping, Current, Draining]`: a version whose workers are not polling never registers with Temporal, and its rollout will not progress. With that selector, a new version has no ScaledObject until it ramps or becomes current, so it runs one replica and registers first.
+Leave `namespace`, `workerDeploymentName`, and `workerDeploymentBuildId` empty. The controller fills them in for each version, and the webhook rejects a template that sets them.
+
+A new version registers with the Temporal server only when its workers poll, so at 0 replicas its rollout stalls. Keep `minReplicaCount` at 1 or higher unless the template's `versionStatuses` leaves out `Inactive`. To scale to zero:
+
+- **Every version:** set `versionStatuses: [Ramping, Current, Draining]`. A new version has no ScaledObject until it ramps or becomes current, so it runs one replica and registers first.
+- **Draining versions only:** give them a separate template with `versionStatuses: [Draining]` and `minReplicaCount: 0`. See [Splitting autoscalers by status](worker-resource-templates.md#splitting-autoscalers-by-status).
+
+Either way, the controller leaves a Draining version at 0, and KEDA scales it back up when its pinned workflows have tasks.
 
 To also scale on a cluster metric such as slot utilization, add a trigger whose query uses the tokens above. [examples/wrt-keda-prometheus.yaml](../examples/wrt-keda-prometheus.yaml) pairs the temporal trigger with a Prometheus query. KEDA takes the trigger that asks for more replicas.
 

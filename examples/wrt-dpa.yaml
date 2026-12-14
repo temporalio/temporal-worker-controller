@@ -1,0 +1,64 @@
+# WorkerResourceTemplate — Datadog Pod Autoscaler example
+#
+# This example attaches a Datadog DatadogPodAutoscaler (DPA) to each active
+# versioned Deployment of the "helloworld" WorkerDeployment (from the local demo).
+# The DPA scales each version's replica count on its own CPU utilization.
+#
+# Prerequisites:
+#   - The helloworld demo is running (skaffold run --profile helloworld-worker)
+#   - The Datadog Cluster Agent is installed with the Datadog Pod Autoscaler
+#     enabled. The controller does not install it.
+#   - DatadogPodAutoscaler is in workerResourceTemplate.allowedResources
+#     (apiGroups: ["datadoghq.com"], resources: ["datadogpodautoscalers"])
+#   - The WorkerDeployment does not set spec.deployment.replicas, so the DPA
+#     manages the replica count.
+#   - The WorkerDeployment pod template (spec.deployment.template) must set a
+#     non-zero CPU request on the worker container. Utilization is usage divided
+#     by the request, so without one the DPA cannot compute the objective. The
+#     helloworld demo sets none, so add one before applying this example.
+#
+# Apply:
+#   kubectl apply -f examples/wrt-dpa.yaml
+#
+# Verify:
+#   kubectl get wrt              # shows Applied status per Build ID
+#   kubectl get dpa              # shows one DPA per active Build ID
+#
+# See docs/worker-resource-templates.md for a CustomQuery objective that uses the
+# per-version query tokens.
+apiVersion: temporal.io/v1alpha1
+kind: WorkerResourceTemplate
+metadata:
+  name: helloworld-dpa
+  # Deploy into the same namespace as the helloworld WorkerDeployment.
+  namespace: default
+spec:
+  # Must match the name of the WorkerDeployment.
+  workerDeploymentRef:
+    name: helloworld
+
+  # The resource template. The controller creates one copy per active Build ID.
+  template:
+    apiVersion: datadoghq.com/v1alpha2
+    kind: DatadogPodAutoscaler
+    spec:
+      # Setting targetRef to {} tells the controller to auto-inject the versioned
+      # Deployment reference for each Build ID. Do not set this to a real value:
+      # every copy would point at the same Deployment, so the webhook rejects it.
+      targetRef: {}
+
+      # Local: this object is the source of truth, not a configuration in the
+      # Datadog app.
+      owner: Local
+
+      constraints:
+        minReplicas: 1
+        maxReplicas: 10
+
+      objectives:
+        - type: PodResource
+          podResource:
+            name: cpu
+            value:
+              type: Utilization
+              utilization: 70

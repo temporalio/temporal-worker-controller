@@ -7,6 +7,7 @@ package v1alpha1
 import (
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	appsv1 "k8s.io/api/apps/v1"
@@ -134,6 +135,10 @@ type WorkerDeploymentSpec struct {
 
 	// How to manage sunsetting drained versions.
 	SunsetStrategy SunsetStrategy `json:"sunset"`
+
+	// How to handle a return to a previously current version.
+	// +optional
+	Rollback *RollbackConfig `json:"rollback,omitempty"`
 
 	// WorkerOptions configures the worker's connection to Temporal.
 	WorkerOptions WorkerOptions `json:"workerOptions"`
@@ -367,11 +372,12 @@ const (
 	// ClusterConnection is cluster-scoped, so such a controller can never read it.
 	ReasonClusterConnectionUnsupported = "ClusterConnectionUnsupported"
 
-	// ReasonAuthSecretInvalid is set on ConditionProgressing=False when the credential
-	// secret referenced by the Connection is misconfigured. This covers:
+	// ReasonAuthSecretInvalid is set on ConditionProgressing=False when the Connection
+	// credentials are misconfigured. This covers:
 	// (1) the secret reference has an empty name, (2) the named Kubernetes Secret
-	// cannot be fetched or has an unexpected type, and (3) the mTLS certificate in
-	// the secret is expired or about to expire.
+	// cannot be fetched or has an unexpected type, (3) the mTLS certificate in
+	// the secret is expired or about to expire, and (4) a serviceAccountToken
+	// audience is missing or the controller's token file is missing or empty.
 	ReasonAuthSecretInvalid = "AuthSecretInvalid"
 
 	// ReasonTemporalClientCreationFailed is set on ConditionProgressing=False when the
@@ -450,6 +456,8 @@ const (
 )
 
 // WorkerDeploymentStatus defines the observed state of WorkerDeployment
+// A reconciled status (observedGeneration > 0) must set targetVersion.
+// +kubebuilder:validation:XValidation:rule="!has(self.observedGeneration) || self.observedGeneration == 0 || has(self.targetVersion)",message="targetVersion must be set once observedGeneration is not 0"
 type WorkerDeploymentStatus struct {
 	// Remember, status should be able to be reconstituted from the state of the world,
 	// so it's generally not a good idea to read from the status of the root object.
@@ -458,7 +466,10 @@ type WorkerDeploymentStatus struct {
 	// TargetVersion is the desired next version. If TargetVersion.Deployment is nil,
 	// then the controller should create it. If not nil, the controller should
 	// wait for it to become healthy and then move it to the CurrentVersion.
-	TargetVersion TargetWorkerDeploymentVersion `json:"targetVersion"`
+	// Optional: written by the controller, so it is absent until the first
+	// reconcile.
+	// +optional
+	TargetVersion TargetWorkerDeploymentVersion `json:"targetVersion,omitempty"`
 
 	// CurrentVersion is the version that is currently registered with
 	// Temporal as the current version of its worker deployment. This will be nil
@@ -503,7 +514,10 @@ type WorkerDeploymentStatus struct {
 	// ObservedGeneration is the .metadata.generation the controller last
 	// reconciled. Compare against .metadata.generation to tell whether the
 	// controller has caught up with the latest spec change.
+	// Defaults to 0 at admission so generic kstatus waiters read a fresh
+	// WorkerDeployment as in progress.
 	// +optional
+	// +kubebuilder:default=0
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
@@ -759,6 +773,34 @@ type RolloutStrategy struct {
 	Steps []RolloutStep `json:"steps,omitempty" protobuf:"bytes,3,rep,name=steps"`
 }
 
+// RollbackConfig describes desired configuration for rollback operations on the
+// WorkerDeployment. Rollback operations occur when the controller detects a new
+// target version that *previously* was the WorkerDeployment's current version.
+type RollbackConfig struct {
+	// DetectionWindowDuration is how recently a previously-current version must have stopped
+	// being current for a return to it to be treated as a rollback. A rollback routes all traffic
+	// to that version at once, without following the rollout steps or waiting for the gate.
+	// Set to 0s to disable rollback detection.
+	// Defaults to the controller-wide default rollback detection window, which is 1 hour unless the
+	// controller is configured otherwise. The default is applied by the controller rather than
+	// stored in the resource.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="detectionWindowDuration must not be negative"
+	DetectionWindowDuration *metav1.Duration `json:"detectionWindowDuration,omitempty"`
+}
+
+// DetectionWindow returns the effective rollback detection window: the configured window, or
+// else controllerDefault when it is set, or else the built-in default.
+func (c *RollbackConfig) DetectionWindow(controllerDefault *time.Duration) time.Duration {
+	if c != nil && c.DetectionWindowDuration != nil {
+		return c.DetectionWindowDuration.Duration
+	}
+	if controllerDefault != nil {
+		return *controllerDefault
+	}
+	return defaults.RollbackDetectionWindow
+}
+
 // SunsetStrategy defines strategy to apply when sunsetting k8s deployments of drained versions.
 type SunsetStrategy struct {
 	// ScaledownDelay specifies how long to wait after a version is drained before scaling its Deployment to zero.
@@ -807,7 +849,11 @@ type WorkerDeployment struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   WorkerDeploymentSpec   `json:"spec,omitempty"`
+	Spec WorkerDeploymentSpec `json:"spec,omitempty"`
+
+	// Defaulted to {} at admission so generic kstatus waiters read a
+	// not-yet-reconciled WorkerDeployment as in progress.
+	// +kubebuilder:default={}
 	Status WorkerDeploymentStatus `json:"status,omitempty"`
 }
 

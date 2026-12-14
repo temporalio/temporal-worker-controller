@@ -11,6 +11,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 )
 
 // RenderedHashLen is the number of hex characters used for rendered-object hashes stored in
@@ -442,9 +444,18 @@ func isEmptyMap(v interface{}) bool {
 	return ok && len(m) == 0
 }
 
-// HasScaleTarget reports whether a WRT's raw template declares a scaleTargetRef, the
-// kind-agnostic signal for a resource that drives the versioned Deployment's replica
-// count. It searches the same spec subtree injectScaleTargetRefRecursive injects into
+// targetRefReplicaAutoscalerKinds lists the API group and kind of resources that name their
+// target in spec.targetRef, like a VerticalPodAutoscaler, but also drive the Deployment's
+// replica count, so they count as a scale target. Datadog's DatadogPodAutoscaler scales both
+// horizontally and vertically.
+var targetRefReplicaAutoscalerKinds = map[schema.GroupKind]bool{
+	{Group: "datadoghq.com", Kind: "DatadogPodAutoscaler"}: true,
+}
+
+// HasScaleTarget reports whether a WRT's raw template drives the versioned Deployment's replica
+// count. The kind-agnostic signal is a scaleTargetRef, searched in the same spec subtree
+// injectScaleTargetRefRecursive injects into. Kinds in targetRefReplicaAutoscalerKinds take their
+// target in spec.targetRef instead, and count when it is present, the same opt-in as scaleTargetRef.
 func HasScaleTarget(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
@@ -457,7 +468,54 @@ func HasScaleTarget(raw []byte) bool {
 	if !ok {
 		return false
 	}
-	return hasScaleTargetRef(spec)
+	if hasScaleTargetRef(spec) {
+		return true
+	}
+	if _, hasTargetRef := spec["targetRef"]; !hasTargetRef {
+		return false
+	}
+	apiVersion, ok := obj["apiVersion"].(string)
+	if !ok {
+		return false
+	}
+	kind, ok := obj["kind"].(string)
+	if !ok {
+		return false
+	}
+	return targetRefReplicaAutoscalerKinds[schema.FromAPIVersionAndKind(apiVersion, kind).GroupKind()]
+}
+
+// ScalesFromZero reports whether a WRT's raw template is a scaler that brings
+// a versioned Deployment up from 0 replicas by itself. If so, the controller
+// does not attempt to scale it up from 0. This applies to the following scenarios.
+//   - a KEDA ScaledObject with minReplicaCount set to 0 or unset.
+//   - an HPA with minReplicas explicitly set to 0.
+func ScalesFromZero(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var obj struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Spec       struct {
+			MinReplicaCount *int32 `json:"minReplicaCount"`
+			MinReplicas     *int32 `json:"minReplicas"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	var (
+		kedaScaledObject        = schema.GroupKind{Group: "keda.sh", Kind: "ScaledObject"}
+		horizontalPodAutoscaler = schema.GroupKind{Group: "autoscaling", Kind: "HorizontalPodAutoscaler"}
+	)
+	switch schema.FromAPIVersionAndKind(obj.APIVersion, obj.Kind).GroupKind() {
+	case kedaScaledObject:
+		return ptr.Deref(obj.Spec.MinReplicaCount, 0) == 0
+	case horizontalPodAutoscaler:
+		return ptr.Deref(obj.Spec.MinReplicas, 1) == 0
+	}
+	return false
 }
 
 // hasScaleTargetRef walks and reports whether a scaleTargetRef key

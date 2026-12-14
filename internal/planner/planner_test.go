@@ -917,6 +917,7 @@ func TestGetScaleDeployments(t *testing.T) {
 		status   *temporaliov1alpha1.WorkerDeploymentStatus
 		spec     *temporaliov1alpha1.WorkerDeploymentSpec
 		state    *temporal.TemporalWorkerState
+		wrts     []temporaliov1alpha1.WorkerResourceTemplate
 		// map of build id to scaled replicas
 		expectScales map[string]uint32
 	}{
@@ -1072,6 +1073,69 @@ func TestGetScaleDeployments(t *testing.T) {
 				Deployment: &appsv1.DeploymentSpec{Replicas: func() *int32 { r := int32(3); return &r }()},
 			},
 			expectScales: map[string]uint32{"test-old": 3},
+		},
+		{
+			name:     "draining version at 0 replicas is left at 0 when KEDA scales from 0",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(0)),
+			},
+			expectScales: map[string]uint32{},
+		},
+		{
+			name:     "draining version at 0 replicas is left at 0 when KEDA leaves minReplicaCount unset",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", nil),
+			},
+			expectScales: map[string]uint32{},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to 1 when KEDA keeps a minimum of 1",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(1)),
+			},
+			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to 1 when an HPA manages replicas",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestWRT("hpa", "test-worker"),
+			},
+			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to 1 when KEDA does not select Draining",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec:     &temporaliov1alpha1.WorkerDeploymentSpec{},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{withVersionStatuses(
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(0)),
+				temporaliov1alpha1.VersionStatusCurrent, temporaliov1alpha1.VersionStatusRamping,
+			)},
+			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name:     "draining version at 0 replicas is scaled to spec.replicas when the controller manages replicas",
+			k8sState: drainingOldAtZeroState(),
+			status:   drainingOldAtZeroStatus(),
+			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
+				Replicas: int32Ptr(2),
+			},
+			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
+				createTestScaledObjectWRT("keda", "test-worker", int32Ptr(0)),
+			},
+			expectScales: map[string]uint32{"test-old": 2},
 		},
 		{
 			name: "draining version with pollers is left untouched",
@@ -1459,7 +1523,7 @@ func TestGetScaleDeployments(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			scales := getScaleDeployments(logr.Discard(), tc.k8sState, tc.status, tc.spec)
+			scales := getScaleDeployments(logr.Discard(), tc.k8sState, tc.status, tc.spec, tc.wrts)
 			assert.Equal(t, len(tc.expectScales), len(scales), "unexpected number of scales")
 			actualScaleDeploymentNames := make([]string, 0)
 			for deploymentRef, actualReplicas := range scales {
@@ -3229,6 +3293,74 @@ func TestUpdateDeploymentWithConnection_AuthModeTransitions(t *testing.T) {
 		assert.True(t, hasMount(c, "temporal-tls-ca"))
 	})
 
+	saTokenConn := func(host, audience string, expiration int64) temporaliov1alpha1.ConnectionSpec {
+		spec := temporaliov1alpha1.ConnectionSpec{
+			HostPort:            host,
+			ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: audience},
+		}
+		if expiration != 0 {
+			spec.ServiceAccountToken.ExpirationSeconds = &expiration
+		}
+		return spec
+	}
+	saTokenAudience := func(d *appsv1.Deployment) string {
+		for _, v := range d.Spec.Template.Spec.Volumes {
+			if v.Name == "temporal-sa-token" && v.Projected != nil && len(v.Projected.Sources) == 1 && v.Projected.Sources[0].ServiceAccountToken != nil {
+				return v.Projected.Sources[0].ServiceAccountToken.Audience
+			}
+		}
+		return ""
+	}
+
+	t.Run("API key to service account token", func(t *testing.T) {
+		res := run(apiKeyConn(defaultHostPort(), "api-secret", "key"), saTokenConn("sa-host:7233", "temporal", 3600), "v1-image:pinned")
+		c := res.Spec.Template.Spec.Containers[0]
+
+		e, ok := getEnv(c, "TEMPORAL_API_KEY_FILE")
+		require.True(t, ok, "TEMPORAL_API_KEY_FILE must be present")
+		assert.Equal(t, "/var/run/secrets/temporal.io/serviceaccount/token", e.Value)
+		_, ok = getEnv(c, "TEMPORAL_API_KEY")
+		assert.False(t, ok, "TEMPORAL_API_KEY must be removed")
+		e, ok = getEnv(c, "TEMPORAL_TLS")
+		require.True(t, ok)
+		assert.Equal(t, "true", e.Value)
+		assert.True(t, hasVolume(res, "temporal-sa-token"))
+		assert.Equal(t, "temporal", saTokenAudience(res))
+		assert.True(t, hasMount(c, "temporal-sa-token"))
+		assert.False(t, hasVolume(res, "temporal-tls"))
+		assert.Equal(t, "v1-image:pinned", c.Image)
+	})
+
+	t.Run("service account token to mTLS", func(t *testing.T) {
+		res := run(saTokenConn(defaultHostPort(), "temporal", 0), mtlsConn("mtls-host:7233", "tls-secret"), "v1-image:pinned")
+		c := res.Spec.Template.Spec.Containers[0]
+
+		assert.True(t, hasVolume(res, "temporal-tls"))
+		assert.Equal(t, "tls-secret", tlsSecretName(res))
+		_, ok := getEnv(c, "TEMPORAL_API_KEY_FILE")
+		assert.False(t, ok, "TEMPORAL_API_KEY_FILE must be removed")
+		assert.False(t, hasVolume(res, "temporal-sa-token"))
+		assert.False(t, hasMount(c, "temporal-sa-token"))
+	})
+
+	t.Run("service account token audience change updates the projected volume", func(t *testing.T) {
+		res := run(saTokenConn(defaultHostPort(), "temporal", 3600), saTokenConn(defaultHostPort(), "other-aud", 7200), "v1-image:pinned")
+		assert.Equal(t, "other-aud", saTokenAudience(res))
+		_, ok := getEnv(res.Spec.Template.Spec.Containers[0], "TEMPORAL_API_KEY_FILE")
+		assert.True(t, ok)
+	})
+
+	t.Run("service account token to no credentials removes the token volume", func(t *testing.T) {
+		res := run(saTokenConn(defaultHostPort(), "temporal", 3600), temporaliov1alpha1.ConnectionSpec{HostPort: defaultHostPort()}, "v1-image:pinned")
+		c := res.Spec.Template.Spec.Containers[0]
+		_, ok := getEnv(c, "TEMPORAL_API_KEY_FILE")
+		assert.False(t, ok)
+		_, ok = getEnv(c, "TEMPORAL_TLS")
+		assert.False(t, ok)
+		assert.False(t, hasVolume(res, "temporal-sa-token"))
+		assert.False(t, hasMount(c, "temporal-sa-token"))
+	})
+
 	t.Run("mTLS to CA cert (auth mode switch)", func(t *testing.T) {
 		res := run(mtlsConn(defaultHostPort(), defaultMutualTLSSecret()), caCertConn("private-ca-host:7233", "api-secret", "ca-secret"), "v1-image:pinned")
 		c := res.Spec.Template.Spec.Containers[0]
@@ -4140,6 +4272,31 @@ func TestGetWorkerResourceApplies_ApplyContents(t *testing.T) {
 // testWRTAllowedKinds mirrors the Helm chart's default ALLOWED_KINDS list.
 var testWRTAllowedKinds = []string{"HorizontalPodAutoscaler", "PodDisruptionBudget"}
 
+// createTestDPAWRT builds a WorkerResourceTemplate embedding a Datadog DatadogPodAutoscaler,
+// which names its target in spec.targetRef instead of scaleTargetRef.
+func createTestDPAWRT(name, workerDeploymentRefName string) temporaliov1alpha1.WorkerResourceTemplate {
+	dpaSpec := map[string]interface{}{
+		"apiVersion": "datadoghq.com/v1alpha2",
+		"kind":       "DatadogPodAutoscaler",
+		"spec": map[string]interface{}{
+			"targetRef":   map[string]interface{}{}, // opt in to auto-injection
+			"owner":       "Local",
+			"constraints": map[string]interface{}{"minReplicas": float64(1), "maxReplicas": float64(5)},
+		},
+	}
+	raw, _ := json.Marshal(dpaSpec)
+	return temporaliov1alpha1.WorkerResourceTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "default",
+		},
+		Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
+			WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: workerDeploymentRefName},
+			Template:            runtime.RawExtension{Raw: raw},
+		},
+	}
+}
+
 // createTestWRT builds a minimal valid WorkerResourceTemplate for use in tests.
 // The embedded object is a stub HPA with scaleTargetRef opted in for auto-injection.
 func createTestWRT(name, workerDeploymentRefName string) temporaliov1alpha1.WorkerResourceTemplate {
@@ -4161,6 +4318,56 @@ func createTestWRT(name, workerDeploymentRefName string) temporaliov1alpha1.Work
 		Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
 			WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: workerDeploymentRefName},
 			Template:            runtime.RawExtension{Raw: raw},
+		},
+	}
+}
+
+// createTestScaledObjectWRT returns a WRT whose template is a KEDA ScaledObject.
+func createTestScaledObjectWRT(name, workerDeploymentRefName string, minReplicaCount *int32) temporaliov1alpha1.WorkerResourceTemplate {
+	spec := map[string]interface{}{
+		"scaleTargetRef":  map[string]interface{}{}, // opt in to auto-injection
+		"maxReplicaCount": float64(10),
+	}
+	if minReplicaCount != nil {
+		spec["minReplicaCount"] = float64(*minReplicaCount)
+	}
+	raw, _ := json.Marshal(map[string]interface{}{
+		"apiVersion": "keda.sh/v1alpha1",
+		"kind":       "ScaledObject",
+		"spec":       spec,
+	})
+	wrt := createTestWRT(name, workerDeploymentRefName)
+	wrt.Spec.Template = runtime.RawExtension{Raw: raw}
+	return wrt
+}
+
+// drainingOldAtZeroState and drainingOldAtZeroStatus describe a Draining version "old" whose
+// Deployment is at 0 replicas, next to the Current version "new".
+func drainingOldAtZeroState() *k8s.DeploymentState {
+	return testhelpers.DefaultGroupState(&k8s.DeploymentState{
+		Deployments: map[string]*appsv1.Deployment{
+			"old": createDeploymentWithDefaultConnectionSpecHash(0),
+		},
+	})
+}
+
+func drainingOldAtZeroStatus() *temporaliov1alpha1.WorkerDeploymentStatus {
+	return &temporaliov1alpha1.WorkerDeploymentStatus{
+		TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+			BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+				BuildID:    "new",
+				Status:     temporaliov1alpha1.VersionStatusCurrent,
+				Deployment: &corev1.ObjectReference{Name: "test-new"},
+			},
+		},
+		DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+			{
+				BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+					BuildID:    "old",
+					Status:     temporaliov1alpha1.VersionStatusDraining,
+					Deployment: &corev1.ObjectReference{Name: "test-old"},
+				},
+			},
 		},
 	}
 }
@@ -4614,9 +4821,13 @@ func TestGetWRTOwnerRefPatches(t *testing.T) {
 func TestIsRollbackScenario(t *testing.T) {
 	recentLastCurrentTime := time.Now().Add(-5 * time.Minute)
 	oldLastCurrentTime := time.Now().Add(-2 * time.Hour)
+	futureLastCurrentTime := time.Now().Add(5 * time.Second)
+	longAgoLastCurrentTime := time.Now().Add(-30 * 24 * time.Hour)
+	threeHoursAgo := time.Now().Add(-3 * time.Hour)
 
 	defaultConfig := &Config{
-		RolloutStrategy: temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+		RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+		RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 	}
 
 	testCases := []struct {
@@ -4627,7 +4838,7 @@ func TestIsRollbackScenario(t *testing.T) {
 		expectedResult bool
 	}{
 		{
-			name: "rollback detected via LastCurrentTime within MaxVersionAge",
+			name: "rollback detected via LastCurrentTime within the default detection window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4700,7 +4911,7 @@ func TestIsRollbackScenario(t *testing.T) {
 			expectedResult: false,
 		},
 		{
-			name: "rollout when version age exceeds MaxVersionAge",
+			name: "rollout when version age exceeds the default detection window",
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -4713,6 +4924,68 @@ func TestIsRollbackScenario(t *testing.T) {
 					"build-v1": {
 						BuildID:         "build-v1",
 						LastCurrentTime: &oldLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: false,
+		},
+		{
+			name: "rollback detected when a long-current version was deactivated within the detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastCurrentTime:      &longAgoLastCurrentTime,
+						LastDeactivationTime: &recentLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: true,
+		},
+		{
+			name: "rollout when the version was deactivated outside the detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastCurrentTime:      &threeHoursAgo,
+						LastDeactivationTime: &oldLastCurrentTime,
+					},
+				},
+			},
+			config:         defaultConfig,
+			expectedResult: false,
+		},
+		{
+			name: "rollout when a never-current version was deactivated within the detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:              "build-v1",
+						LastDeactivationTime: &recentLastCurrentTime,
 					},
 				},
 			},
@@ -4740,6 +5013,75 @@ func TestIsRollbackScenario(t *testing.T) {
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateManual,
 				},
+			},
+			expectedResult: false,
+		},
+		{
+			name: "rollback detected when version age is within a custom detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:         "build-v1",
+						LastCurrentTime: &oldLastCurrentTime,
+					},
+				},
+			},
+			config: &Config{
+				RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				RollbackDetectionWindow: 7 * 24 * time.Hour,
+			},
+			expectedResult: true,
+		},
+		{
+			name: "rollout when version age exceeds a custom detection window",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:         "build-v1",
+						LastCurrentTime: &recentLastCurrentTime,
+					},
+				},
+			},
+			config: &Config{
+				RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				RollbackDetectionWindow: time.Minute,
+			},
+			expectedResult: false,
+		},
+		{
+			name: "rollout when the detection window is zero, even if the server clock is ahead",
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID: "build-v1",
+					},
+				},
+			},
+			temporalState: &temporal.TemporalWorkerState{
+				Versions: map[string]*temporal.VersionInfo{
+					"build-v1": {
+						BuildID:         "build-v1",
+						LastCurrentTime: &futureLastCurrentTime,
+					},
+				},
+			},
+			config: &Config{
+				RolloutStrategy:         temporaliov1alpha1.RolloutStrategy{Strategy: temporaliov1alpha1.UpdateAllAtOnce},
+				RollbackDetectionWindow: 0,
 			},
 			expectedResult: false,
 		},
@@ -4800,6 +5142,7 @@ func TestGetVersionConfigDiff_RollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
+				RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateProgressive,
 					Steps: []temporaliov1alpha1.RolloutStep{
@@ -4845,6 +5188,7 @@ func TestGetVersionConfigDiff_RollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
+				RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateProgressive,
 					Steps: []temporaliov1alpha1.RolloutStep{
@@ -4889,6 +5233,7 @@ func TestGetVersionConfigDiff_RollbackScenario(t *testing.T) {
 				},
 			},
 			config: &Config{
+				RollbackDetectionWindow: defaults.RollbackDetectionWindow,
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{
 					Strategy: temporaliov1alpha1.UpdateAllAtOnce,
 				},
@@ -4993,6 +5338,9 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 	})
 	hpa := createTestWRT("my-hpa", "my-worker")
 	pdb := createTestPDBWRT("my-pdb", "my-worker")
+	dpa := createTestDPAWRT("my-dpa", "my-worker")
+	// DatadogPodAutoscaler is not in the chart's default list, so allow it for this test.
+	allowedKinds := append([]string{"DatadogPodAutoscaler"}, testWRTAllowedKinds...)
 
 	applyKeys := func(applies []WorkerResourceApply) []string {
 		keys := make([]string, 0, len(applies))
@@ -5013,6 +5361,12 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{hpa},
 			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
 			expectKeys:     []string{"my-hpa/build-a"},
+		},
+		{
+			name:           "DatadogPodAutoscaler WRT is withheld for the sunsetting build ID only",
+			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{dpa},
+			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
+			expectKeys:     []string{"my-dpa/build-a"},
 		},
 		{
 			name:           "non-autoscaler WRT is still applied for the sunsetting build ID",
@@ -5042,7 +5396,7 @@ func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false, testWRTAllowedKinds)
+			applies := getWorkerResourceApplies(logr.Discard(), tc.wrts, k8sState, "test-temporal-ns", nil, tc.sunsetBuildIDs, nil, false, allowedKinds)
 			assert.ElementsMatch(t, tc.expectKeys, applyKeys(applies))
 		})
 	}
@@ -5108,8 +5462,21 @@ func TestGetDeleteWorkerResources_SunsetBuildIDs(t *testing.T) {
 		}
 	}
 
+	dpaRef := func(buildID string) WorkerResourceRef {
+		return WorkerResourceRef{
+			Namespace:   "default",
+			Name:        k8s.ComputeWorkerResourceTemplateName("my-worker", "my-dpa", buildID),
+			APIVersion:  "datadoghq.com/v1alpha2",
+			Kind:        "DatadogPodAutoscaler",
+			WRTName:     "my-dpa",
+			BuildID:     buildID,
+			WorkerGroup: temporaliov1alpha1.DefaultWorkerGroupName,
+		}
+	}
+
 	hpa := createTestWRT("my-hpa", "my-worker")
 	pdb := createTestPDBWRT("my-pdb", "my-worker")
+	dpa := createTestDPAWRT("my-dpa", "my-worker")
 	depA := makeDeployment("worker-build-a", "build-a")
 	depB := makeDeployment("worker-build-b", "build-b")
 
@@ -5125,6 +5492,12 @@ func TestGetDeleteWorkerResources_SunsetBuildIDs(t *testing.T) {
 			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{withStatus(hpa, "build-a", "build-b")},
 			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
 			expectRefs:     []WorkerResourceRef{hpaRef("build-b")},
+		},
+		{
+			name:           "DatadogPodAutoscaler for a live sunsetting build ID is deleted",
+			wrts:           []temporaliov1alpha1.WorkerResourceTemplate{withStatus(dpa, "build-a", "build-b")},
+			sunsetBuildIDs: map[string]struct{}{"build-b": {}},
+			expectRefs:     []WorkerResourceRef{dpaRef("build-b")},
 		},
 		{
 			name:           "non-autoscaler for a live sunsetting build ID is kept",
@@ -5773,7 +6146,7 @@ func TestDrainedVersionRevivedWhenDrainingAgain(t *testing.T) {
 			}
 			scalesByName := func(k8sState *k8s.DeploymentState, status *temporaliov1alpha1.WorkerDeploymentStatus) map[string]uint32 {
 				out := map[string]uint32{}
-				for ref, replicas := range getScaleDeployments(logr.Discard(), k8sState, status, spec) {
+				for ref, replicas := range getScaleDeployments(logr.Discard(), k8sState, status, spec, nil) {
 					out[ref.Name] = replicas
 				}
 				return out

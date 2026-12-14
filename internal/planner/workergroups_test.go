@@ -127,28 +127,37 @@ func TestGetScaleDeployments_DeprecatedGroups(t *testing.T) {
 		state := k8s.NewDeploymentState(groupDeployment("old", "", 2), groupDeployment("old", "activities", 3))
 
 		assert.Equal(t, map[string]uint32{"wd-old": 0, "wd-old-activities": 0},
-			scaleNames(getScaleDeployments(logr.Discard(), state, status(v), sunsetSpec(t))))
+			scaleNames(getScaleDeployments(logr.Discard(), state, status(v), sunsetSpec(t), nil)))
 	})
 
 	t.Run("inactive non-target version scales every group to zero", func(t *testing.T) {
 		state := k8s.NewDeploymentState(groupDeployment("old", "", 2), groupDeployment("old", "activities", 3))
 
 		assert.Equal(t, map[string]uint32{"wd-old": 0, "wd-old-activities": 0},
-			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusInactive, true)), sunsetSpec(t))))
+			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusInactive, true)), sunsetSpec(t), nil)))
 	})
 
 	t.Run("draining version scales every group at zero back up", func(t *testing.T) {
 		state := k8s.NewDeploymentState(groupDeployment("old", "", 0), groupDeployment("old", "activities", 0))
 
 		assert.Equal(t, map[string]uint32{"wd-old": 1, "wd-old-activities": 1},
-			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusDraining, true)), sunsetSpec(t))))
+			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusDraining, true)), sunsetSpec(t), nil)))
+	})
+
+	t.Run("draining group at zero is left to a scale-from-zero WRT that selects it", func(t *testing.T) {
+		state := k8s.NewDeploymentState(groupDeployment("old", "workflows", 0), groupDeployment("old", "activities", 0))
+		keda := createTestScaledObjectWRT("keda", "wd", int32Ptr(0))
+		keda.Spec.WorkerGroups = []string{"activities"}
+
+		assert.Equal(t, map[string]uint32{"wd-old-workflows": 1},
+			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusDraining, false)), sunsetSpec(t), []temporaliov1alpha1.WorkerResourceTemplate{keda})))
 	})
 
 	t.Run("named groups are scaled after the default group is already gone", func(t *testing.T) {
 		state := k8s.NewDeploymentState(groupDeployment("old", "activities", 3))
 
 		assert.Equal(t, map[string]uint32{"wd-old-activities": 0},
-			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusInactive, false)), sunsetSpec(t))))
+			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusInactive, false)), sunsetSpec(t), nil)))
 	})
 }
 
@@ -317,7 +326,7 @@ func TestGetScaleDeployments_CurrentAndTargetGroups(t *testing.T) {
 		status.CurrentVersion = &temporaliov1alpha1.CurrentWorkerDeploymentVersion{BaseWorkerDeploymentVersion: status.TargetVersion.BaseWorkerDeploymentVersion}
 
 		assert.Equal(t, map[string]uint32{"wd-v1-workflows": 2, "wd-v1-activities": 4},
-			scaleNames(getScaleDeployments(logr.Discard(), state, status, groupedSpec(t, "worker:v1", replicas, "workflows", "activities"))),
+			scaleNames(getScaleDeployments(logr.Discard(), state, status, groupedSpec(t, "worker:v1", replicas, "workflows", "activities"), nil)),
 			"a group no longer in the spec is left alone")
 	})
 
@@ -325,7 +334,7 @@ func TestGetScaleDeployments_CurrentAndTargetGroups(t *testing.T) {
 		state := k8s.NewDeploymentState(groupDeployment("v2", "workflows", 2), groupDeployment("v2", "autoscaled", 0))
 
 		assert.Equal(t, map[string]uint32{"wd-v2-autoscaled": 1},
-			scaleNames(getScaleDeployments(logr.Discard(), state, targetStatus("v2"), groupedSpec(t, "worker:v1", replicas, "workflows", "autoscaled"))))
+			scaleNames(getScaleDeployments(logr.Discard(), state, targetStatus("v2"), groupedSpec(t, "worker:v1", replicas, "workflows", "autoscaled"), nil)))
 	})
 
 	t.Run("ramping target group managed by a scaler is left at zero", func(t *testing.T) {
@@ -333,7 +342,7 @@ func TestGetScaleDeployments_CurrentAndTargetGroups(t *testing.T) {
 		status := targetStatus("v2")
 		status.TargetVersion.Status = temporaliov1alpha1.VersionStatusRamping
 
-		assert.Empty(t, scaleNames(getScaleDeployments(logr.Discard(), state, status, groupedSpec(t, "worker:v1", replicas, "workflows", "autoscaled"))),
+		assert.Empty(t, scaleNames(getScaleDeployments(logr.Discard(), state, status, groupedSpec(t, "worker:v1", replicas, "workflows", "autoscaled"), nil)),
 			"the scaler owns a ramping version, and may have scaled an idle group to zero")
 	})
 
@@ -343,7 +352,7 @@ func TestGetScaleDeployments_CurrentAndTargetGroups(t *testing.T) {
 		status.DeprecatedVersions = []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{deprecatedVersion("old", temporaliov1alpha1.VersionStatusDraining, false)}
 
 		assert.Equal(t, map[string]uint32{"wd-old-workflows": 2, "wd-old-activities": 4},
-			scaleNames(getScaleDeployments(logr.Discard(), state, status, groupedSpec(t, "worker:v1", replicas, "workflows", "activities"))))
+			scaleNames(getScaleDeployments(logr.Discard(), state, status, groupedSpec(t, "worker:v1", replicas, "workflows", "activities"), nil)))
 	})
 }
 
@@ -594,7 +603,7 @@ func TestGetScaleDeployments_DrainingReplicasPerGroup(t *testing.T) {
 	)
 
 	assert.Equal(t, map[string]uint32{"wd-old-workflows": 1, "wd-old-repaired": 1},
-		scaleNames(getScaleDeployments(logr.Discard(), state, status, spec)),
+		scaleNames(getScaleDeployments(logr.Discard(), state, status, spec, nil)),
 		"activities sets no draining replicas, and an autoscaler owns autoscaled")
 }
 
