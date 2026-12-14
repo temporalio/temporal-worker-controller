@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +19,8 @@ import (
 	"github.com/distribution/reference"
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/k8s.io/utils"
+	"github.com/temporalio/temporal-worker-controller/internal/kube/volume"
+	"github.com/temporalio/temporal-worker-controller/internal/kube/volumemount"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -66,26 +67,6 @@ const (
 	// EnvTemporalAPIKeyFile is the path of a bearer token that kubelet rotates.
 	// envconfig does not read it; workers pass the file to NewAPIKeyDynamicCredentials.
 	EnvTemporalAPIKeyFile = "TEMPORAL_API_KEY_FILE"
-
-	// TemporalTLSVolumeName is the mTLS client cert/key secret volume mounted into worker
-	// pods when Connection.mutualTLSSecretRef is set.
-	TemporalTLSVolumeName     = "temporal-tls"
-	TemporalTLSMountPath      = "/etc/temporal/tls"
-	TemporalTLSClientKeyPath  = TemporalTLSMountPath + "/tls.key"
-	TemporalTLSClientCertPath = TemporalTLSMountPath + "/tls.crt"
-
-	// TemporalTLSCAVolumeName is the private-CA secret volume mounted into worker pods when
-	// Connection.tls.caCertSecretRef is set. See ConnectionTLSConfig.CACertSecretRef.
-	TemporalTLSCAVolumeName = "temporal-tls-ca"
-	TemporalTLSCAMountPath  = "/etc/temporal/tls-ca"
-	TemporalTLSCACertPath   = TemporalTLSCAMountPath + "/ca.crt"
-
-	// TemporalSATokenVolumeName is the projected ServiceAccount token volume mounted
-	// into worker pods when Connection.serviceAccountToken is set.
-	TemporalSATokenVolumeName = "temporal-sa-token"
-	TemporalSATokenMountPath  = "/var/run/secrets/temporal.io/serviceaccount"
-	TemporalSATokenFileName   = "token"
-	TemporalSATokenPath       = TemporalSATokenMountPath + "/" + TemporalSATokenFileName
 )
 
 // DeploymentState represents the Kubernetes state of all deployments for a temporal worker deployment
@@ -437,7 +418,7 @@ func ComputeConnectionSpecHash(connection temporaliov1alpha1.ConnectionSpec) str
 		_, _ = hasher.Write([]byte("\x00sa-token\x00"))
 		_, _ = hasher.Write([]byte(auth.Audience))
 		_, _ = hasher.Write([]byte("\x00"))
-		_, _ = hasher.Write([]byte(strconv.FormatInt(serviceAccountTokenExpirationSeconds(auth), 10)))
+		_, _ = hasher.Write([]byte(strconv.FormatInt(volume.TemporalServiceAccountTokenExpirationSeconds(auth), 10)))
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil))
@@ -509,17 +490,17 @@ func ApplyControllerPodSpecModifications(
 				},
 				corev1.EnvVar{
 					Name:  EnvTemporalTLSClientKeyPath,
-					Value: TemporalTLSClientKeyPath,
+					Value: volumemount.TemporalTLSClientKeyPath,
 				},
 				corev1.EnvVar{
 					Name:  EnvTemporalTLSClientCertPath,
-					Value: TemporalTLSClientCertPath,
+					Value: volumemount.TemporalTLSClientCertPath,
 				},
 			)
-			container.VolumeMounts = append(container.VolumeMounts, TLSVolumeMount())
+			container.VolumeMounts = append(container.VolumeMounts, volumemount.TemporalTLS())
 			podSpec.Containers[i] = container
 		}
-		podSpec.Volumes = append(podSpec.Volumes, TLSVolume(connection.MutualTLSSecretRef.Name))
+		podSpec.Volumes = append(podSpec.Volumes, volume.TemporalTLS(connection.MutualTLSSecretRef.Name))
 	case temporaliov1alpha1.AuthModeAPIKey:
 		for i, container := range podSpec.Containers {
 			container.Env = append(container.Env,
@@ -543,12 +524,12 @@ func ApplyControllerPodSpecModifications(
 			}
 			container.Env = append(container.Env, corev1.EnvVar{
 				Name:  EnvTemporalAPIKeyFile,
-				Value: TemporalSATokenPath,
+				Value: volumemount.TemporalSATokenPath,
 			})
-			container.VolumeMounts = append(container.VolumeMounts, SATokenVolumeMount())
+			container.VolumeMounts = append(container.VolumeMounts, volumemount.TemporalSAToken())
 			podSpec.Containers[i] = container
 		}
-		podSpec.Volumes = append(podSpec.Volumes, ServiceAccountTokenVolume(connection.ServiceAccountToken))
+		podSpec.Volumes = append(podSpec.Volumes, volume.TemporalServiceAccountToken(connection.ServiceAccountToken))
 	case temporaliov1alpha1.AuthModeNoCredentials:
 		// No credential env var or volume. Address, namespace, and an optional
 		// private CA are applied around this switch.
@@ -567,102 +548,14 @@ func ApplyControllerPodSpecModifications(
 				},
 				corev1.EnvVar{
 					Name:  EnvTemporalTLSServerCACertPath,
-					Value: TemporalTLSCACertPath,
+					Value: volumemount.TemporalTLSCACertPath,
 				},
 			)
-			container.VolumeMounts = append(container.VolumeMounts, TLSCAVolumeMount())
+			container.VolumeMounts = append(container.VolumeMounts, volumemount.TemporalTLSCA())
 			podSpec.Containers[i] = container
 		}
-		podSpec.Volumes = append(podSpec.Volumes, TLSCAVolume(caCertSecretName))
+		podSpec.Volumes = append(podSpec.Volumes, volume.TemporalTLSCA(caCertSecretName))
 	}
-}
-
-// serviceAccountTokenExpirationSeconds is the lifetime requested for a worker
-// token. An unset spec uses the one-hour default.
-func serviceAccountTokenExpirationSeconds(auth *temporaliov1alpha1.ServiceAccountTokenAuth) int64 {
-	if auth == nil || auth.ExpirationSeconds == nil {
-		return temporaliov1alpha1.DefaultServiceAccountTokenExpirationSeconds
-	}
-	return *auth.ExpirationSeconds
-}
-
-// ServiceAccountTokenVolume is the projected token kubelet refreshes for worker pods.
-func ServiceAccountTokenVolume(auth *temporaliov1alpha1.ServiceAccountTokenAuth) corev1.Volume {
-	expiration := serviceAccountTokenExpirationSeconds(auth)
-	return corev1.Volume{
-		Name: TemporalSATokenVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			Projected: &corev1.ProjectedVolumeSource{
-				Sources: []corev1.VolumeProjection{{
-					ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-						Audience:          auth.Audience,
-						ExpirationSeconds: &expiration,
-						Path:              TemporalSATokenFileName,
-					},
-				}},
-			},
-		},
-	}
-}
-
-// TLSVolume is the mTLS client cert/key secret volume.
-func TLSVolume(secretName string) corev1.Volume {
-	return secretVolume(TemporalTLSVolumeName, secretName)
-}
-
-// TLSVolumeMount mounts TLSVolume into a worker container.
-func TLSVolumeMount() corev1.VolumeMount {
-	return corev1.VolumeMount{Name: TemporalTLSVolumeName, MountPath: TemporalTLSMountPath}
-}
-
-// TLSCAVolume is the private-CA secret volume.
-func TLSCAVolume(secretName string) corev1.Volume {
-	return secretVolume(TemporalTLSCAVolumeName, secretName)
-}
-
-// TLSCAVolumeMount mounts TLSCAVolume into a worker container.
-func TLSCAVolumeMount() corev1.VolumeMount {
-	return corev1.VolumeMount{Name: TemporalTLSCAVolumeName, MountPath: TemporalTLSCAMountPath}
-}
-
-// SATokenVolumeMount mounts ServiceAccountTokenVolume into a worker container.
-func SATokenVolumeMount() corev1.VolumeMount {
-	return corev1.VolumeMount{Name: TemporalSATokenVolumeName, MountPath: TemporalSATokenMountPath, ReadOnly: true}
-}
-
-func secretVolume(name, secretName string) corev1.Volume {
-	return corev1.Volume{
-		Name:         name,
-		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}},
-	}
-}
-
-// UpsertVolume replaces the volume with desired's name, or appends desired if none exists.
-func UpsertVolume(volumes []corev1.Volume, desired corev1.Volume) []corev1.Volume {
-	return upsertByName(volumes, desired, func(v corev1.Volume) string { return v.Name })
-}
-
-// RemoveVolume removes the volume with the given name, if present.
-func RemoveVolume(volumes []corev1.Volume, name string) []corev1.Volume {
-	return slices.DeleteFunc(volumes, func(v corev1.Volume) bool { return v.Name == name })
-}
-
-// UpsertVolumeMount replaces the mount with desired's name, or appends desired if none exists.
-func UpsertVolumeMount(mounts []corev1.VolumeMount, desired corev1.VolumeMount) []corev1.VolumeMount {
-	return upsertByName(mounts, desired, func(m corev1.VolumeMount) string { return m.Name })
-}
-
-// RemoveVolumeMount removes the mount with the given name, if present.
-func RemoveVolumeMount(mounts []corev1.VolumeMount, name string) []corev1.VolumeMount {
-	return slices.DeleteFunc(mounts, func(m corev1.VolumeMount) bool { return m.Name == name })
-}
-
-func upsertByName[T any](items []T, desired T, name func(T) string) []T {
-	if i := slices.IndexFunc(items, func(item T) bool { return name(item) == name(desired) }); i >= 0 {
-		items[i] = desired
-		return items
-	}
-	return append(items, desired)
 }
 
 func NewDeploymentWithControllerRef(

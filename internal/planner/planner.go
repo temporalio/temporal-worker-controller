@@ -14,6 +14,8 @@ import (
 	"github.com/go-logr/logr"
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
+	"github.com/temporalio/temporal-worker-controller/internal/kube/volume"
+	"github.com/temporalio/temporal-worker-controller/internal/kube/volumemount"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -545,21 +547,21 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 		}
 
 		if mtls {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientKeyPath, k8s.TemporalTLSClientKeyPath)
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientCertPath, k8s.TemporalTLSClientCertPath)
-			container.VolumeMounts = k8s.UpsertVolumeMount(container.VolumeMounts, k8s.TLSVolumeMount())
+			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientKeyPath, volumemount.TemporalTLSClientKeyPath)
+			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSClientCertPath, volumemount.TemporalTLSClientCertPath)
+			volumemount.Upsert(container, volumemount.TemporalTLS())
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSClientKeyPath)
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSClientCertPath)
-			container.VolumeMounts = k8s.RemoveVolumeMount(container.VolumeMounts, k8s.TemporalTLSVolumeName)
+			volumemount.RemoveByName(container, volume.TemporalTLSName)
 		}
 
 		if caCertSecretName != "" {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSServerCACertPath, k8s.TemporalTLSCACertPath)
-			container.VolumeMounts = k8s.UpsertVolumeMount(container.VolumeMounts, k8s.TLSCAVolumeMount())
+			container.Env = setEnvVar(container.Env, k8s.EnvTemporalTLSServerCACertPath, volumemount.TemporalTLSCACertPath)
+			volumemount.Upsert(container, volumemount.TemporalTLSCA())
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalTLSServerCACertPath)
-			container.VolumeMounts = k8s.RemoveVolumeMount(container.VolumeMounts, k8s.TemporalTLSCAVolumeName)
+			volumemount.RemoveByName(container, volume.TemporalTLSCAName)
 		}
 
 		if apiKey {
@@ -569,31 +571,31 @@ func updateDeploymentWithConnection(deployment *appsv1.Deployment, connection te
 		}
 
 		if saToken {
-			container.Env = setEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile, k8s.TemporalSATokenPath)
-			container.VolumeMounts = k8s.UpsertVolumeMount(container.VolumeMounts, k8s.SATokenVolumeMount())
+			container.Env = setEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile, volumemount.TemporalSATokenPath)
+			volumemount.Upsert(container, volumemount.TemporalSAToken())
 		} else {
 			container.Env = removeEnvVar(container.Env, k8s.EnvTemporalAPIKeyFile)
-			container.VolumeMounts = k8s.RemoveVolumeMount(container.VolumeMounts, k8s.TemporalSATokenVolumeName)
+			volumemount.RemoveByName(container, volume.TemporalSATokenName)
 		}
 	}
 
+	podSpec := &deployment.Spec.Template.Spec
 	if mtls {
-		deployment.Spec.Template.Spec.Volumes = k8s.UpsertVolume(deployment.Spec.Template.Spec.Volumes,
-			k8s.TLSVolume(connection.MutualTLSSecretRef.Name))
+		volume.Upsert(podSpec, volume.TemporalTLS(connection.MutualTLSSecretRef.Name))
 	} else {
-		deployment.Spec.Template.Spec.Volumes = k8s.RemoveVolume(deployment.Spec.Template.Spec.Volumes, k8s.TemporalTLSVolumeName)
+		volume.RemoveByName(podSpec, volume.TemporalTLSName)
 	}
 
 	if caCertSecretName != "" {
-		deployment.Spec.Template.Spec.Volumes = k8s.UpsertVolume(deployment.Spec.Template.Spec.Volumes, k8s.TLSCAVolume(caCertSecretName))
+		volume.Upsert(podSpec, volume.TemporalTLSCA(caCertSecretName))
 	} else {
-		deployment.Spec.Template.Spec.Volumes = k8s.RemoveVolume(deployment.Spec.Template.Spec.Volumes, k8s.TemporalTLSCAVolumeName)
+		volume.RemoveByName(podSpec, volume.TemporalTLSCAName)
 	}
 
 	if saToken {
-		deployment.Spec.Template.Spec.Volumes = k8s.UpsertVolume(deployment.Spec.Template.Spec.Volumes, k8s.ServiceAccountTokenVolume(connection.ServiceAccountToken))
+		volume.Upsert(podSpec, volume.TemporalServiceAccountToken(connection.ServiceAccountToken))
 	} else {
-		deployment.Spec.Template.Spec.Volumes = k8s.RemoveVolume(deployment.Spec.Template.Spec.Volumes, k8s.TemporalSATokenVolumeName)
+		volume.RemoveByName(podSpec, volume.TemporalSATokenName)
 	}
 }
 
