@@ -19,10 +19,13 @@ import (
 	"github.com/temporalio/temporal-worker-controller/internal/planner"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
+	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/api/serviceerror"
+	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	sdkclient "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/worker"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -1031,4 +1034,135 @@ func TestExecutePlan_InactiveVersionDeletion(t *testing.T) {
 			require.Contains(t, c.query, "ExecutionStatus = 'Running'")
 		})
 	}
+}
+
+// retractClient records the calls executePlan makes for a retracted version: it lists one
+// open pinned workflow, and CountWorkflow reports open workflows still left.
+type retractClient struct {
+	*stubTemporalClient
+	none       bool // ListWorkflow finds nothing
+	open       int64
+	moveErr    error
+	listQuery  string
+	moved      []sdkclient.UpdateWorkflowExecutionOptionsRequest
+	terminated []string
+}
+
+func (c *retractClient) ListWorkflow(_ context.Context, request *workflowservice.ListWorkflowExecutionsRequest) (*workflowservice.ListWorkflowExecutionsResponse, error) {
+	c.listQuery = request.Query
+	if c.none {
+		return &workflowservice.ListWorkflowExecutionsResponse{}, nil
+	}
+	return &workflowservice.ListWorkflowExecutionsResponse{Executions: []*workflowpb.WorkflowExecutionInfo{{
+		Execution: &commonpb.WorkflowExecution{WorkflowId: "wf", RunId: "run"},
+	}}}, nil
+}
+
+func (c *retractClient) CountWorkflow(_ context.Context, _ *workflowservice.CountWorkflowExecutionsRequest) (*workflowservice.CountWorkflowExecutionsResponse, error) {
+	return &workflowservice.CountWorkflowExecutionsResponse{Count: c.open}, nil
+}
+
+func (c *retractClient) UpdateWorkflowExecutionOptions(_ context.Context, request sdkclient.UpdateWorkflowExecutionOptionsRequest) (sdkclient.WorkflowExecutionOptions, error) {
+	c.moved = append(c.moved, request)
+	return sdkclient.WorkflowExecutionOptions{}, c.moveErr
+}
+
+func (c *retractClient) TerminateWorkflow(_ context.Context, workflowID string, runID string, _ string, _ ...interface{}) error {
+	c.terminated = append(c.terminated, workflowID+"/"+runID)
+	return nil
+}
+
+func TestExecutePlan_RetractedVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		strategy       temporaliov1alpha1.OpenWorkflowStrategy
+		replicas       int32 // of the retracted version's Deployment
+		open           int64 // open pinned workflows CountWorkflow still sees
+		moveErr        error
+		wantMoved      bool
+		wantTerminated bool
+		wantScaleDown  bool
+		wantDelete     bool
+		wantEvent      bool
+	}{
+		{name: "move, then delete once none are left", strategy: temporaliov1alpha1.OpenWorkflowMove, wantMoved: true, wantDelete: true},
+		{name: "move keeps the version while some are left", strategy: temporaliov1alpha1.OpenWorkflowMove, open: 1, wantMoved: true},
+		{name: "move keeps the workers running", strategy: temporaliov1alpha1.OpenWorkflowMove, replicas: 1, wantMoved: true},
+		{name: "failed move is reported", strategy: temporaliov1alpha1.OpenWorkflowMove, open: 1, moveErr: errors.New("not present in task queue"), wantMoved: true, wantEvent: true},
+		{name: "terminate, then delete once none are left", strategy: temporaliov1alpha1.OpenWorkflowTerminate, wantTerminated: true, wantDelete: true},
+		{name: "terminate keeps the version while some are left", strategy: temporaliov1alpha1.OpenWorkflowTerminate, open: 1, wantTerminated: true},
+		{name: "none deletes despite open workflows", strategy: temporaliov1alpha1.OpenWorkflowNone, open: 1, wantDelete: true},
+		{name: "none scales down right away", strategy: temporaliov1alpha1.OpenWorkflowNone, open: 1, replicas: 1, wantScaleDown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connection := temporaliov1alpha1.ConnectionSpec{HostPort: "test:7233"}
+			twd := makeExecplanTWD("my-worker", "default")
+			twd.Spec.RetractedVersions = []temporaliov1alpha1.RetractedVersion{{
+				BuildID:      "old",
+				OpenWorkflow: temporaliov1alpha1.OpenWorkflowPolicy{Strategy: tc.strategy},
+			}}
+			old := makeVersionedDeployment(twd, "old", tc.replicas, connection)
+			current := makeVersionedDeployment(twd, "current", 1, connection)
+			r, recorder := newTestReconciler([]client.Object{twd, old, current})
+			handle := newPruneStubHandle(nil)
+			c := &retractClient{stubTemporalClient: newStubTemporalClientWithHandle(handle), open: tc.open, moveErr: tc.moveErr}
+			twd.Status = statusWithDeprecated("current", current, &temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+				BaseWorkerDeploymentVersion: baseVersion("old", old, temporaliov1alpha1.VersionStatusDraining),
+				RetractedSince:              &metav1.Time{Time: time.Now()},
+			})
+			state := &temporal.TemporalWorkerState{Versions: map[string]*temporal.VersionInfo{
+				"old":     {Status: temporaliov1alpha1.VersionStatusDraining},
+				"current": {Status: temporaliov1alpha1.VersionStatusCurrent},
+			}}
+
+			p, err := r.generatePlan(context.Background(), logr.Discard(), twd, connection, state)
+			require.NoError(t, err)
+			require.NoError(t, r.executePlan(context.Background(), logr.Discard(), twd, c, p))
+
+			if tc.wantMoved {
+				require.Len(t, c.moved, 1)
+				require.Equal(t, "wf", c.moved[0].WorkflowId)
+				require.Equal(t, "run", c.moved[0].RunId)
+				require.Equal(t, &sdkclient.PinnedVersioningOverride{Version: worker.WorkerDeploymentVersion{
+					DeploymentName: k8s.ComputeWorkerDeploymentName(twd), BuildID: "current",
+				}}, c.moved[0].WorkflowExecutionOptionsChanges.VersioningOverride.Value)
+			} else {
+				require.Empty(t, c.moved)
+			}
+			if tc.wantTerminated {
+				require.Equal(t, []string{"wf/run"}, c.terminated)
+			} else {
+				require.Empty(t, c.terminated)
+			}
+			if tc.wantMoved || tc.wantTerminated {
+				require.Contains(t, c.listQuery, "TemporalWorkerDeploymentVersion IN ('default/my-worker.old', 'default/my-worker:old')")
+				require.Contains(t, c.listQuery, "TemporalWorkflowVersioningBehavior = 'Pinned'")
+			}
+			scaledDown := false
+			for ref, replicas := range p.ScaleDeployments {
+				scaledDown = scaledDown || (ref.Name == old.Name && replicas == 0)
+			}
+			require.Equal(t, tc.wantScaleDown, scaledDown)
+			require.Equal(t, tc.wantDelete, len(handle.deleteOptions) == 1)
+			if tc.wantDelete {
+				require.True(t, handle.deleteOptions[0].SkipDrainage)
+			}
+			require.Equal(t, !tc.wantDelete, deploymentExists(t, r, "default", old.Name))
+			require.True(t, deploymentExists(t, r, "default", current.Name))
+			if events := drainEvents(recorder); tc.wantEvent {
+				assertEventEmitted(t, events, ReasonRetractedWorkflowsFailed)
+			} else {
+				assertNoEventEmitted(t, events, ReasonRetractedWorkflowsFailed)
+			}
+		})
+	}
+}
+
+// A Drained version retires even with MOVE: with nothing to move, no current version is needed.
+func TestHandleOpenWorkflows_NothingToMoveWithoutCurrentVersion(t *testing.T) {
+	c := &retractClient{stubTemporalClient: newStubTemporalClient(nil), none: true}
+	twd := makeExecplanTWD("my-worker", "default")
+	found, err := handleOpenWorkflows(context.Background(), c, twd, "default/my-worker", "old", temporaliov1alpha1.OpenWorkflowMove)
+	require.NoError(t, err)
+	require.False(t, found)
 }

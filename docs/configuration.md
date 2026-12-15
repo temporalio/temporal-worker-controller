@@ -176,6 +176,36 @@ sunset:
   deleteDelay: 168h     # 1 week retention for analysis
 ```
 
+### Retracting a version
+
+To retire a version without waiting for the sunset delays, for example because it has a
+security problem, list its build ID in `spec.retractedVersions`:
+
+```yaml
+spec:
+  retractedVersions:
+    - buildID: v1-5d8c9f7b6
+      openWorkflow:
+        strategy: MOVE   # NONE (default), MOVE or TERMINATE
+        timeout: 2h      # Defaults to 0: no wait
+```
+
+Once the version is no longer Current or Ramping and `openWorkflow.timeout` has passed,
+counted from `status.deprecatedVersions[].retractedSince`, the controller:
+
+1. Handles its open pinned workflows. `MOVE` pins them to the current version and
+   `TERMINATE` terminates them. The version keeps its workers until none are left; if one
+   cannot be moved or terminated, the controller records a Warning event and retries.
+   `NONE` leaves them on the retracted version, where they wait without workers until you
+   move them, for example with `temporal workflow update-options`.
+2. Scales the version's Deployment to zero.
+3. Deletes the version from Temporal, then deletes its Deployment.
+
+An entry with only a `buildID` retires the version right away. A Drained version has no open
+workflows, so it is retired without waiting for the timeout. Workflows that auto-upgrade move
+to the current version on their own. The rollout target cannot be retracted, and `MOVE` waits
+while the current version is retracted too.
+
 ## Worker Options
 
 Configure how workers connect to Temporal:

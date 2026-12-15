@@ -6295,3 +6295,80 @@ func TestGetWorkerResourceApplies_WRTAllowedKindsRejection(t *testing.T) {
 	assert.NoError(t, applies[0].RenderError)
 	assert.NotNil(t, applies[0].Resource)
 }
+
+func TestRetractedVersions(t *testing.T) {
+	const (
+		draining = temporaliov1alpha1.VersionStatusDraining
+		drained  = temporaliov1alpha1.VersionStatusDrained
+	)
+	ago := func(d time.Duration) *metav1.Time { return &metav1.Time{Time: time.Now().Add(-d)} }
+	retract := func(strategy temporaliov1alpha1.OpenWorkflowStrategy, timeout time.Duration) []temporaliov1alpha1.RetractedVersion {
+		return []temporaliov1alpha1.RetractedVersion{{
+			BuildID:      "old",
+			OpenWorkflow: temporaliov1alpha1.OpenWorkflowPolicy{Strategy: strategy, Timeout: &metav1.Duration{Duration: timeout}},
+		}}
+	}
+	for _, tc := range []struct {
+		name           string
+		retracted      []temporaliov1alpha1.RetractedVersion
+		status         temporaliov1alpha1.VersionStatus
+		retractedSince *metav1.Time
+		replicas       int32
+		noCurrent      bool
+		wantRetire     bool
+		wantScaleTo0   bool
+		wantDelete     bool
+	}{
+		{name: "not retracted", status: draining, retractedSince: ago(time.Hour), replicas: 1},
+		{name: "before the timeout", retracted: retract(temporaliov1alpha1.OpenWorkflowTerminate, time.Hour), status: draining, retractedSince: ago(time.Minute), replicas: 1},
+		{name: "after the timeout", retracted: retract(temporaliov1alpha1.OpenWorkflowTerminate, time.Hour), status: draining, retractedSince: ago(2 * time.Hour), replicas: 1, wantRetire: true, wantScaleTo0: true},
+		{name: "scaled down after the timeout", retracted: retract(temporaliov1alpha1.OpenWorkflowTerminate, time.Hour), status: draining, retractedSince: ago(2 * time.Hour), wantRetire: true, wantDelete: true},
+		{name: "no openWorkflow retires right away", retracted: []temporaliov1alpha1.RetractedVersion{{BuildID: "old"}}, status: draining, retractedSince: ago(0), replicas: 1, wantRetire: true, wantScaleTo0: true},
+		{name: "drained has no open workflows to wait for", retracted: retract(temporaliov1alpha1.OpenWorkflowNone, time.Hour), status: drained, retractedSince: ago(time.Minute), replicas: 1, wantRetire: true, wantScaleTo0: true},
+		{name: "move waits for a current version", retracted: retract(temporaliov1alpha1.OpenWorkflowMove, 0), status: draining, retractedSince: ago(time.Minute), replicas: 1, noCurrent: true},
+		{name: "move waits while the current version is retracted too", retracted: append(retract(temporaliov1alpha1.OpenWorkflowMove, 0), temporaliov1alpha1.RetractedVersion{BuildID: "new"}), status: draining, retractedSince: ago(time.Minute), replicas: 1},
+		{name: "ramping again is left alone", retracted: retract(temporaliov1alpha1.OpenWorkflowNone, 0), status: temporaliov1alpha1.VersionStatusRamping, retractedSince: ago(time.Hour), replicas: 1},
+		{name: "not yet seen retracted", retracted: retract(temporaliov1alpha1.OpenWorkflowNone, 0), status: draining, replicas: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := createDeploymentWithDefaultConnectionSpecHash(tc.replicas)
+			d.Status.Replicas = tc.replicas
+			ref := &corev1.ObjectReference{Name: "test-old"}
+			status := &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{BuildID: "new", Status: temporaliov1alpha1.VersionStatusCurrent},
+				},
+				CurrentVersion: &temporaliov1alpha1.CurrentWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{BuildID: "new", Status: temporaliov1alpha1.VersionStatusCurrent},
+				},
+				DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{BuildID: "old", Status: tc.status, Deployment: ref},
+					DrainedSince:                ago(time.Minute),
+					RetractedSince:              tc.retractedSince,
+				}},
+			}
+			if tc.noCurrent {
+				status.CurrentVersion = nil
+			}
+			spec := &temporaliov1alpha1.WorkerDeploymentSpec{
+				RetractedVersions: tc.retracted,
+				SunsetStrategy: temporaliov1alpha1.SunsetStrategy{
+					ScaledownDelay: &metav1.Duration{Duration: time.Hour},
+					DeleteDelay:    &metav1.Duration{Duration: time.Hour},
+				},
+			}
+			k8sState := &k8s.DeploymentState{Deployments: map[string]*appsv1.Deployment{"old": d}}
+
+			_, retiring := getRetiringVersions(status, spec)["old"]
+			assert.Equal(t, tc.wantRetire, retiring)
+			replicas, scaled := getScaleDeployments(logr.Discard(), k8sState, status, spec, nil)[ref]
+			assert.Equal(t, tc.wantScaleTo0, scaled)
+			if scaled {
+				assert.Zero(t, replicas)
+			}
+			assert.Equal(t, tc.wantDelete, len(getDeleteDeployments(k8sState, status, spec, true)) == 1)
+			_, sunset := getSunsetScaleDownBuildIDs(status, spec)["old"]
+			assert.Equal(t, tc.wantRetire, sunset)
+		})
+	}
+}

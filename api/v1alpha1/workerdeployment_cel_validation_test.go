@@ -17,6 +17,9 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -141,6 +144,43 @@ var _ = Describe("WorkerDeployment CRD CEL validation", func() {
 		err := k8sClient.Create(ctx, twd)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("detectionWindowDuration must not be negative"))
+	})
+
+	It("defaults openWorkflow.strategy to NONE when openWorkflow is left out", func() {
+		twd := baseTWD("retracted-versions")
+		twd.Spec.RetractedVersions = []RetractedVersion{
+			{BuildID: "v1"},
+			{BuildID: "v2", OpenWorkflow: OpenWorkflowPolicy{Strategy: OpenWorkflowMove, Timeout: &metav1.Duration{Duration: time.Hour}}},
+		}
+		// Go always sends openWorkflow: {} for v1, so remove it as a YAML manifest would leave it out.
+		obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(twd)
+		Expect(err).NotTo(HaveOccurred())
+		u := &unstructured.Unstructured{Object: obj}
+		u.SetGroupVersionKind(GroupVersion.WithKind("WorkerDeployment"))
+		entries, _, _ := unstructured.NestedSlice(u.Object, "spec", "retractedVersions")
+		delete(entries[0].(map[string]interface{}), "openWorkflow")
+		Expect(unstructured.SetNestedSlice(u.Object, entries, "spec", "retractedVersions")).To(Succeed())
+		Expect(k8sClient.Create(ctx, u)).To(Succeed())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(twd), twd)).To(Succeed())
+		Expect(twd.Spec.RetractedVersions[0].OpenWorkflow.Strategy).To(Equal(OpenWorkflowNone))
+		Expect(twd.Spec.RetractedVersions[1].OpenWorkflow.Strategy).To(Equal(OpenWorkflowMove))
+	})
+
+	It("rejects a build ID listed twice in retractedVersions", func() {
+		twd := baseTWD("retracted-duplicate")
+		twd.Spec.RetractedVersions = []RetractedVersion{{BuildID: "v1"}, {BuildID: "v1"}}
+		err := k8sClient.Create(ctx, twd)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("Duplicate value"))
+	})
+
+	It("rejects a negative openWorkflow.timeout", func() {
+		twd := baseTWD("retracted-negative-timeout")
+		twd.Spec.RetractedVersions = []RetractedVersion{{BuildID: "v1", OpenWorkflow: OpenWorkflowPolicy{Timeout: &metav1.Duration{Duration: -time.Minute}}}}
+		err := k8sClient.Create(ctx, twd)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("timeout must not be negative"))
 	})
 
 	It("rejects gate.inputFrom with both configMapKeyRef and secretKeyRef set", func() {

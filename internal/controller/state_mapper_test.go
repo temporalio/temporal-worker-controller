@@ -269,3 +269,40 @@ func TestMapWorkerDeploymentVersion(t *testing.T) {
 	assert.Nil(t, currentVersion.HealthySince)
 	assert.Nil(t, currentVersion.Deployment)
 }
+
+func TestSetRetractedSince(t *testing.T) {
+	now := time.Now()
+	earlier := metav1.NewTime(now.Add(-time.Hour))
+	version := func(buildID string, status temporaliov1alpha1.VersionStatus, retractedSince *metav1.Time) *temporaliov1alpha1.DeprecatedWorkerDeploymentVersion {
+		return &temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+			BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{BuildID: buildID, Status: status},
+			RetractedSince:              retractedSince,
+		}
+	}
+	wd := &temporaliov1alpha1.WorkerDeployment{
+		Spec: temporaliov1alpha1.WorkerDeploymentSpec{RetractedVersions: []temporaliov1alpha1.RetractedVersion{
+			{BuildID: "seen"}, {BuildID: "new"}, {BuildID: "ramping"}, {BuildID: "blip"},
+		}},
+		Status: temporaliov1alpha1.WorkerDeploymentStatus{DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+			version("seen", temporaliov1alpha1.VersionStatusDraining, &earlier),
+			version("unretracted", temporaliov1alpha1.VersionStatusDraining, &earlier),
+			version("blip", temporaliov1alpha1.VersionStatusDraining, &earlier),
+		}},
+	}
+	status := &temporaliov1alpha1.WorkerDeploymentStatus{DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+		version("seen", temporaliov1alpha1.VersionStatusDrained, nil),
+		version("new", temporaliov1alpha1.VersionStatusInactive, nil),
+		version("ramping", temporaliov1alpha1.VersionStatusRamping, nil),
+		version("unretracted", temporaliov1alpha1.VersionStatusDraining, nil),
+		// What every version maps to while Temporal briefly returns no version summaries.
+		version("blip", temporaliov1alpha1.VersionStatusNotRegistered, nil),
+	}}
+
+	setRetractedSince(status, wd, now)
+
+	assert.Equal(t, &earlier, status.DeprecatedVersions[0].RetractedSince, "keeps the time from the last status")
+	assert.Equal(t, &metav1.Time{Time: now}, status.DeprecatedVersions[1].RetractedSince, "starts when first seen")
+	assert.Nil(t, status.DeprecatedVersions[2].RetractedSince, "waits until the version stops ramping")
+	assert.Nil(t, status.DeprecatedVersions[3].RetractedSince, "drops it when the version is no longer retracted")
+	assert.Equal(t, &earlier, status.DeprecatedVersions[4].RetractedSince, "survives a reconcile that sees another status")
+}

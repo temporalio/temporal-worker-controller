@@ -57,6 +57,9 @@ type plan struct {
 
 	// See planner.Plan.UnknownVersionStatus.
 	UnknownVersionStatus bool
+
+	// See planner.Plan.RetiringVersions.
+	RetiringVersions map[string]temporaliov1alpha1.RetractedVersion
 }
 
 // startWorkflowConfig defines a workflow to be started
@@ -193,6 +196,7 @@ func (r *WorkerDeploymentReconciler) generatePlan(
 	plan.EnsureWRTOwnerRefs = planResult.EnsureWRTOwnerRefs
 	plan.WorkerResourceTemplates = wrtList.Items
 	plan.UnknownVersionStatus = planResult.UnknownVersionStatus
+	plan.RetiringVersions = planResult.RetiringVersions
 
 	// Convert test workflows
 	for _, wf := range planResult.TestWorkflows {

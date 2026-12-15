@@ -876,7 +876,9 @@ func isTerminalWorkerResourceError(err error, renderFailed bool) bool {
 //
 // Because DeleteVersion does not check to see if there are open workflows using
 // pinned execution for Inactive versions, we query the Temporal visibility service
-// for open pinned workflows before deleting Inactive versions.
+// for open pinned workflows before deleting Inactive versions. Retiring versions are
+// deleted with SkipDrainage, so the same check covers them, unless their
+// openWorkflow.strategy leaves open workflows on the version.
 // Like Temporal drainage, visibility is eventually consistent: callers must stop
 // sending new pinned overrides to a version being retired. This is not an atomic
 // exclusion against concurrent workflow starts or override updates.
@@ -927,24 +929,31 @@ func (r *WorkerDeploymentReconciler) deleteDeprecatedVersions(
 		if r.skipVersionDelete(backoffKey) {
 			continue
 		}
-		if slices.ContainsFunc(workerDeploy.Status.DeprecatedVersions, func(v *temporaliov1alpha1.DeprecatedWorkerDeploymentVersion) bool {
+		checkPinned := slices.ContainsFunc(workerDeploy.Status.DeprecatedVersions, func(v *temporaliov1alpha1.DeprecatedWorkerDeploymentVersion) bool {
 			return v.BuildID == buildID && v.Status == temporaliov1alpha1.VersionStatusInactive
-		}) {
+		})
+		retracted, retiring := p.RetiringVersions[buildID]
+		if retiring {
+			strategy := retracted.OpenWorkflow.Strategy
+			checkPinned = strategy == temporaliov1alpha1.OpenWorkflowMove || strategy == temporaliov1alpha1.OpenWorkflowTerminate
+		}
+		if checkPinned {
 			count, err := getOpenPinnedWorkflowExecutions(ctx, temporalClient, p.WorkerDeploymentName, buildID)
 			if err != nil || count == nil {
-				l.Info("could not confirm inactive version has no running pinned workflows, keeping its Deployment", "buildID", buildID, "error", err)
+				l.Info("could not confirm version has no running pinned workflows, keeping its Deployment", "buildID", buildID, "error", err)
 				continue
 			}
 			if count.Count != 0 {
-				l.Info("inactive version has running pinned workflows, keeping its Deployment", "buildID", buildID, "count", count.Count)
+				l.Info("version has running pinned workflows, keeping its Deployment", "buildID", buildID, "count", count.Count)
 				continue
 			}
 		}
 		_, err := depHandle.DeleteVersion(
 			ctx,
 			sdkclient.WorkerDeploymentDeleteVersionOptions{
-				BuildID:  buildID,
-				Identity: identity,
+				BuildID:      buildID,
+				SkipDrainage: retiring,
+				Identity:     identity,
 			},
 		)
 		if err != nil {
@@ -979,21 +988,109 @@ func getDeploymentVersionStrings(deploymentName, buildID string) (legacy, curren
 		escape(deploymentName + deploymentVersionDelimiter + buildID)
 }
 
+// openPinnedWorkflowsQuery returns the visibility query for the running pinned workflows of a version.
+func openPinnedWorkflowsQuery(deploymentName, buildID string) string {
+	legacyVersion, version := getDeploymentVersionStrings(deploymentName, buildID)
+	return fmt.Sprintf(
+		"TemporalWorkerDeploymentVersion IN ('%s', '%s') "+
+			"AND TemporalWorkflowVersioningBehavior = 'Pinned' "+
+			"AND ExecutionStatus = 'Running'",
+		legacyVersion, version,
+	)
+}
+
 func getOpenPinnedWorkflowExecutions(
 	ctx context.Context,
 	temporalClient sdkclient.Client,
 	deploymentName string,
 	buildID string,
 ) (*workflowservice.CountWorkflowExecutionsResponse, error) {
-	legacyVersion, version := getDeploymentVersionStrings(deploymentName, buildID)
-	qs := fmt.Sprintf(
-		"TemporalWorkerDeploymentVersion IN ('%s', '%s') "+
-			"AND TemporalWorkflowVersioningBehavior = 'Pinned' "+
-			"AND ExecutionStatus = 'Running'",
-		legacyVersion, version,
-	)
-	req := &workflowservice.CountWorkflowExecutionsRequest{Query: qs}
+	req := &workflowservice.CountWorkflowExecutionsRequest{Query: openPinnedWorkflowsQuery(deploymentName, buildID)}
 	return temporalClient.CountWorkflow(ctx, req)
+}
+
+// retractOpenWorkflows moves or terminates the open pinned workflows of each retiring version,
+// per its openWorkflow.strategy. Until a reconcile finds none left to handle, it drops the
+// version's scale-down from the plan, so they are not left without workers. It stops at the
+// first workflow it cannot handle and records a Warning event; the next reconcile retries.
+func (r *WorkerDeploymentReconciler) retractOpenWorkflows(
+	ctx context.Context,
+	l logr.Logger,
+	workerDeploy *temporaliov1alpha1.WorkerDeployment,
+	temporalClient sdkclient.Client,
+	p *plan,
+) {
+	for buildID, retracted := range p.RetiringVersions {
+		strategy := retracted.OpenWorkflow.Strategy
+		if strategy != temporaliov1alpha1.OpenWorkflowMove && strategy != temporaliov1alpha1.OpenWorkflowTerminate {
+			continue
+		}
+		found, err := handleOpenWorkflows(ctx, temporalClient, workerDeploy, p.WorkerDeploymentName, buildID, strategy)
+		if err != nil {
+			l.Info("could not handle the open workflows of a retracted version", "buildID", buildID, "strategy", strategy, "error", err)
+			r.Recorder.Eventf(workerDeploy, corev1.EventTypeWarning, ReasonRetractedWorkflowsFailed,
+				"Failed to %s the open workflows of retracted Build ID %q: %v", strings.ToLower(string(strategy)), buildID, err)
+		}
+		if found || err != nil {
+			for ref := range p.ScaleDeployments {
+				if buildIDForDeployment(workerDeploy, ref) == buildID {
+					delete(p.ScaleDeployments, ref)
+				}
+			}
+		}
+	}
+}
+
+// handleOpenWorkflows moves (to the current version) or terminates every open pinned workflow of
+// a version, stopping at the first failure. found reports whether there were any.
+func handleOpenWorkflows(
+	ctx context.Context,
+	temporalClient sdkclient.Client,
+	workerDeploy *temporaliov1alpha1.WorkerDeployment,
+	deploymentName string,
+	buildID string,
+	strategy temporaliov1alpha1.OpenWorkflowStrategy,
+) (found bool, err error) {
+	move := strategy == temporaliov1alpha1.OpenWorkflowMove
+	req := &workflowservice.ListWorkflowExecutionsRequest{Query: openPinnedWorkflowsQuery(deploymentName, buildID)}
+	for {
+		resp, err := temporalClient.ListWorkflow(ctx, req)
+		if err != nil {
+			return found, err
+		}
+		for _, info := range resp.GetExecutions() {
+			found = true
+			if move && workerDeploy.Status.CurrentVersion == nil {
+				return found, errors.New("there is no current version to move them to")
+			}
+			wf := info.GetExecution()
+			if move {
+				_, err = temporalClient.UpdateWorkflowExecutionOptions(ctx, sdkclient.UpdateWorkflowExecutionOptionsRequest{
+					WorkflowId: wf.GetWorkflowId(),
+					RunId:      wf.GetRunId(),
+					WorkflowExecutionOptionsChanges: sdkclient.WorkflowExecutionOptionsChanges{
+						VersioningOverride: &sdkclient.VersioningOverrideChange{Value: &sdkclient.PinnedVersioningOverride{
+							Version: worker.WorkerDeploymentVersion{
+								DeploymentName: deploymentName,
+								BuildID:        workerDeploy.Status.CurrentVersion.BuildID,
+							},
+						}},
+					},
+				})
+			} else {
+				err = temporalClient.TerminateWorkflow(ctx, wf.GetWorkflowId(), wf.GetRunId(), fmt.Sprintf("build ID %s was retracted", buildID))
+			}
+			// NotFound: the workflow closed after it was listed.
+			var notFound *serviceerror.NotFound
+			if err != nil && !errors.As(err, &notFound) {
+				return found, fmt.Errorf("workflow %q: %w", wf.GetWorkflowId(), err)
+			}
+		}
+		if len(resp.GetNextPageToken()) == 0 {
+			return found, nil
+		}
+		req.NextPageToken = resp.GetNextPageToken()
+	}
 }
 
 // versionDeleteBackoff returns the per-version DeleteVersion backoff.
@@ -1046,6 +1143,8 @@ func (r *WorkerDeploymentReconciler) executePlan(
 	p *plan,
 ) error {
 	deploymentHandler := temporalClient.WorkerDeploymentClient().GetHandle(p.WorkerDeploymentName)
+
+	r.retractOpenWorkflows(ctx, l, workerDeploy, temporalClient, p)
 
 	// Prune the Temporal server-side version records before their k8s Deployments are
 	// deleted, and narrow the plan to the versions the server confirmed gone. A Deployment

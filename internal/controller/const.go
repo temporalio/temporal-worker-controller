@@ -22,6 +22,7 @@ const (
 	ReasonMetadataUpdateFailed       = "MetadataUpdateFailed"
 	ReasonManagerIdentityClaimFailed = "ManagerIdentityClaimFailed"
 	ReasonGateWorkflowFailed         = "GateWorkflowFailed"
+	ReasonRetractedWorkflowsFailed   = "RetractedWorkflowsFailed"
 )
 
 const (
