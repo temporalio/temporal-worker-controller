@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
+	"github.com/temporalio/temporal-worker-controller/internal/planner"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
 	"go.temporal.io/api/serviceerror"
@@ -322,7 +324,7 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		temporalClient,
 		workerDeploymentName,
 		workerDeploy.Spec.WorkerOptions.TemporalNamespace,
-		k8sState.Deployments,
+		k8sState.BuildIDs(),
 		targetBuildID,
 		workerDeploy.Spec.RolloutStrategy.Strategy,
 		r.Config.GetControllerIdentity(),
@@ -366,6 +368,14 @@ func (r *WorkerDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	// Generate a plan to get to desired spec from current status
 	plan, err := r.generatePlan(ctx, l, &workerDeploy, connection.Spec, temporalState)
+	var invalidSpec *planner.InvalidSpecError
+	if errors.As(err, &invalidSpec) {
+		r.recordWarningAndSetBlocked(ctx, &workerDeploy,
+			temporaliov1alpha1.ReasonInvalidSpec,
+			fmt.Sprintf("Invalid WorkerDeployment spec: %v", invalidSpec),
+			invalidSpec.Error())
+		return ctrl.Result{}, nil
+	}
 	if err != nil {
 		r.recordWarningAndSetBlocked(ctx, &workerDeploy,
 			ReasonPlanGenerationFailed,
@@ -748,7 +758,7 @@ func (r *WorkerDeploymentReconciler) syncConditions(
 		metav1.ConditionTrue, temporaliov1alpha1.ReasonConnectionHealthy, //nolint:staticcheck // backward compat
 		"Connection is healthy and auth secret is resolved")
 
-	// Reaching this function means the reconcile completed without a blocking error,
+	// Reaching this point means the reconcile completed without a blocking error,
 	// so nothing is stalled whatever stage the rollout is at. Set above the switch
 	// rather than in each arm for the same reason ConnectionHealthy is: the value does
 	// not vary by rollout state, and repeating it per arm invites one arm to drift.
@@ -796,6 +806,17 @@ func (r *WorkerDeploymentReconciler) syncConditions(
 			metav1.ConditionTrue, temporaliov1alpha1.ReasonRamping,
 			fmt.Sprintf("Target version %s is receiving a percentage of new workflows", twd.Status.TargetVersion.BuildID))
 	case temporaliov1alpha1.VersionStatusInactive:
+		if pending := pendingTargetGroups(twd); len(pending) > 0 {
+			msg := fmt.Sprintf("Target version %s is registered but these groups are not available yet: %s",
+				twd.Status.TargetVersion.BuildID, strings.Join(pending, ", "))
+			r.setCondition(twd, temporaliov1alpha1.ConditionReady,
+				metav1.ConditionFalse, temporaliov1alpha1.ReasonWaitingForPollers, msg)
+			r.setCondition(twd, temporaliov1alpha1.ConditionProgressing,
+				metav1.ConditionTrue, temporaliov1alpha1.ReasonWaitingForPollers, msg)
+			r.setCondition(twd, temporaliov1alpha1.ConditionReconciling,
+				metav1.ConditionTrue, temporaliov1alpha1.ReasonWaitingForPollers, msg)
+			break
+		}
 		r.setCondition(twd, temporaliov1alpha1.ConditionReady,
 			metav1.ConditionFalse, temporaliov1alpha1.ReasonWaitingForPromotion,
 			fmt.Sprintf("Target version %s is registered but not yet promoted", twd.Status.TargetVersion.BuildID))
@@ -853,6 +874,25 @@ func (r *WorkerDeploymentReconciler) syncConditions(
 var stalledReasons = map[string]bool{
 	temporaliov1alpha1.ReasonInvalidSpec:                  true,
 	temporaliov1alpha1.ReasonClusterConnectionUnsupported: true,
+}
+
+// pendingTargetGroups returns the spec's groups that the target version does not have
+// available yet, or nil when the target is healthy or has no groups.
+func pendingTargetGroups(twd *temporaliov1alpha1.WorkerDeployment) []string {
+	if !twd.Spec.HasWorkerGroups() || twd.Status.TargetVersion.HealthySince != nil {
+		return nil
+	}
+	available := make(map[string]bool, len(twd.Status.TargetVersion.WorkerGroups))
+	for _, group := range twd.Status.TargetVersion.WorkerGroups {
+		available[group.Name] = group.HealthySince != nil
+	}
+	var pending []string
+	for _, group := range twd.Spec.WorkerGroupNames() {
+		if !available[group] {
+			pending = append(pending, group)
+		}
+	}
+	return pending
 }
 
 // recordWarningAndSetBlocked emits a warning event, sets Progressing=False and Ready=False
