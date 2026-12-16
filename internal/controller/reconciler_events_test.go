@@ -850,7 +850,7 @@ func TestReconcile_DescribesBuildsWithOnlyNamedWorkerGroupDeployments(t *testing
 
 	r, _ := newTestReconcilerWithInterceptors([]client.Object{twd, tc, orphan}, interceptor.Funcs{})
 	stub := newStubTemporalClient(nil)
-	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace), stub)
+	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace), stub)
 
 	_, err := r.Reconcile(context.Background(), ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: twd.Namespace},

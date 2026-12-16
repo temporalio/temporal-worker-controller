@@ -113,7 +113,7 @@ func TestReconcile_GroupsAddedUnderSameCustomBuildID_AreBlocked(t *testing.T) {
 	twd.Spec.WorkerOptions.UnsafeCustomBuildID = "custom"
 	existing := makeVersionedDeployment(twd, "custom", 1, tc.Spec)
 	r, _ := newTestReconciler([]client.Object{twd, tc, existing})
-	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace), newStubTemporalClient(nil))
+	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace), newStubTemporalClient(nil))
 
 	result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: namespace}})
 	require.NoError(t, err)
@@ -163,7 +163,7 @@ func TestHandleDeletion_DeletesEveryGroup(t *testing.T) {
 	def := labelGroup(makeVersionedDeployment(twd, "v1", 1, conn.Spec), "workflows")
 	activities := labelGroup(makeVersionedDeployment(twd, "v1", 1, conn.Spec), "activities")
 	r, _ := newTestReconciler([]client.Object{twd, conn, def, activities})
-	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace),
+	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace),
 		newStubTemporalClientWithHandle(&stubWDHandle{}))
 
 	require.NoError(t, r.handleDeletion(context.Background(), logr.Discard(), twd))
