@@ -149,9 +149,23 @@ func RenderWorkerResourceTemplate(
 	// external.metricSelector.matchLabels). These identify the exact per-version Prometheus series.
 	// Ordering is not a concern: matchLabels is a map; encoding/json serialises map keys in
 	// sorted order, so ComputeRenderedObjectHash is deterministic regardless of insertion order.
+	// Self-hosted Temporal's Prometheus reporter replaces every rune outside
+	// [A-Za-z0-9_] in label values with `_`. Auto-generated build IDs always
+	// contain a `-` (image tag + pod template hash), so injecting the raw value
+	// here can never equal the server's worker_build_id series value (#693).
+	sanitizeMetricLabelValue := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+				return r
+			default:
+				return '_'
+			}
+		}, s)
+	}
 	metricSelectorLabels := map[string]string{
 		"temporal_worker_deployment_name": cleanDeploymentNameForK8sLabelValue(serverWDName),
-		"temporal_worker_build_id":        buildID,
+		"temporal_worker_build_id":        sanitizeMetricLabelValue(buildID),
 		"temporal_namespace":              temporalNamespace,
 	}
 	if stripTemporalMetricLabelPrefix {
