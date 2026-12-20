@@ -6058,7 +6058,7 @@ func TestGeneratePlan_VersionStatusesWithoutTemporalState(t *testing.T) {
 			spec := &temporaliov1alpha1.WorkerDeploymentSpec{
 				Replicas: func() *int32 { r := int32(1); return &r }(),
 			}
-			config := &Config{RolloutStrategy: temporaliov1alpha1.RolloutStrategy{}}
+			config := &Config{RolloutStrategy: temporaliov1alpha1.RolloutStrategy{}, WRTAllowedKinds: testWRTAllowedKinds}
 			plan, err := GeneratePlan(logr.Discard(), k8sState, status, spec, tc.state, createDefaultConnectionSpec(), config, "test/namespace",
 				defaults.MaxVersionsIneligibleForDeletion, nil, false, []temporaliov1alpha1.WorkerResourceTemplate{pdb, hpa}, "test-twd", types.UID("test-twd-uid"))
 			require.NoError(t, err)

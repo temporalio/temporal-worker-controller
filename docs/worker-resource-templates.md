@@ -179,7 +179,7 @@ Use `kubectl get <kind>` after a reconcile to see the created resources and thei
 
 ## Allowed resource kinds and RBAC
 
-`workerResourceTemplate.allowedResources` in Helm values serves two purposes at once: it defines which resource kinds the webhook will accept, and it drives the RBAC rules granted to the controller's `ClusterRole`. Only kinds listed here can be embedded in a `WorkerResourceTemplate`. The controller also enforces the same list at reconcile time, so the restriction holds even in deployments without the webhook.
+`workerResourceTemplate.allowedResources` in Helm values serves two purposes at once: it defines which resource kinds the webhook will accept, and it drives the RBAC rules granted to the controller's `ClusterRole`. Only kinds listed here can be embedded in a `WorkerResourceTemplate`. The controller also enforces the same list at reconcile time, both when it applies and when it deletes rendered copies, so the restriction holds even in deployments without the webhook. Before it deletes a copy, it also checks that the WorkerResourceTemplate controls the resource, so it never deletes a same-named resource it did not create.
 
 The default allows HPAs:
 
