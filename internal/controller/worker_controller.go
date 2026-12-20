@@ -61,6 +61,11 @@ const (
 	// Pre-v1.7 controllers also placed it on TemporalWorkerDeployment and TemporalConnection;
 	// the deprecated reconcilers remove it from those once migration is confirmed.
 	finalizerName = "temporal.io/delete-protection"
+
+	// temporalCleanupStartedAnnotation marks a WorkerDeployment whose deletion found state in
+	// Temporal. Once set, the finalizer is only released after that state is cleaned up, even
+	// when the delete path has already removed the Deployments.
+	temporalCleanupStartedAnnotation = "temporal.io/temporal-cleanup-started"
 )
 
 // WorkerDeploymentReconciler reconciles a WorkerDeployment object
@@ -598,12 +603,16 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 	l logr.Logger,
 	workerDeploy *temporaliov1alpha1.WorkerDeployment,
 ) (retErr error) {
-	// Resolve Connection.
-	// The Connection is guaranteed to exist because we hold a finalizer on it
-	// that prevents deletion while any WD references it.
+	// Resolve Connection. Once the WD has reconciled, the Connection exists because we
+	// hold a finalizer on it, but a WD that never reconciled may reference one that
+	// was never created.
 	connSpec, _, err := r.getConnectionByRef(ctx, workerDeploy.Spec.WorkerOptions.ConnectionRef, workerDeploy.Namespace)
 	if err != nil {
-		return fmt.Errorf("unable to fetch Connection: %w", err)
+		err = fmt.Errorf("unable to fetch Connection: %w", err)
+		if apierrors.IsNotFound(err) {
+			return r.skipCleanupIfNoTemporalState(ctx, l, workerDeploy, err)
+		}
+		return err
 	}
 	connection := temporaliov1alpha1.Connection{Spec: connSpec}
 
@@ -614,7 +623,7 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 		r.Config.GetControllerIdentity(),
 	)
 	if err != nil {
-		return fmt.Errorf("unable to create TemporalClient: %w", err)
+		return r.skipCleanupIfNoTemporalState(ctx, l, workerDeploy, fmt.Errorf("unable to create TemporalClient: %w", err))
 	}
 
 	// Evict cached SDK clients on failures that indicate the cached client may
@@ -638,6 +647,19 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 			return nil
 		}
 		return fmt.Errorf("unable to describe worker deployment: %w", err)
+	}
+
+	// Record that Temporal holds state for this WD before any step below removes the Deployments,
+	// so a retry that cannot reach Temporal does not mistake the WD for one that never created any.
+	if _, marked := workerDeploy.Annotations[temporalCleanupStartedAnnotation]; !marked {
+		patch := client.MergeFrom(workerDeploy.DeepCopy())
+		if workerDeploy.Annotations == nil {
+			workerDeploy.Annotations = map[string]string{}
+		}
+		workerDeploy.Annotations[temporalCleanupStartedAnnotation] = "true"
+		if err := r.Patch(ctx, workerDeploy, patch); err != nil {
+			return fmt.Errorf("unable to mark Temporal cleanup as started: %w", err)
+		}
 	}
 
 	routingConfig := resp.Info.RoutingConfig
@@ -726,6 +748,51 @@ func (r *WorkerDeploymentReconciler) handleDeletion(
 		return fmt.Errorf("unable to delete worker deployment %s (will retry): %w", workerDeploymentName, err)
 	}
 
+	return nil
+}
+
+// skipCleanupIfNoTemporalState decides what handleDeletion does when it cannot reach Temporal,
+// because the Connection is missing or no client can be created for it. If the WD never created
+// any Temporal state, there is nothing to clean up, so it returns nil and the finalizer is
+// released; otherwise it returns cause, so the deletion is retried. This keeps a WD whose
+// Connection can never be resolved from being stuck Terminating.
+//
+// The WD counts as having created no Temporal state only when all of these hold:
+//   - no earlier deletion attempt found state in Temporal (temporalCleanupStartedAnnotation);
+//     that attempt removes the Deployments before it deletes the Temporal versions, so a retry
+//     would otherwise find none;
+//   - the status shows the controller never reconciled it: a successful reconcile records the
+//     observed connection and the target version, and the conflict token and versions once it
+//     sees the worker deployment in Temporal;
+//   - it owns no Deployments, since its workers only run in those.
+func (r *WorkerDeploymentReconciler) skipCleanupIfNoTemporalState(
+	ctx context.Context,
+	l logr.Logger,
+	workerDeploy *temporaliov1alpha1.WorkerDeployment,
+	cause error,
+) error {
+	if _, started := workerDeploy.Annotations[temporalCleanupStartedAnnotation]; started {
+		return cause
+	}
+	status := workerDeploy.Status
+	if status.ObservedConnectionRef != nil || status.TargetVersion.BuildID != "" || len(status.VersionConflictToken) > 0 ||
+		status.CurrentVersion != nil || len(status.DeprecatedVersions) > 0 {
+		return cause
+	}
+	var owned appsv1.DeploymentList
+	if err := r.List(ctx, &owned,
+		client.InNamespace(workerDeploy.Namespace),
+		client.MatchingFields{k8s.DeployOwnerKey: workerDeploy.Name},
+	); err != nil {
+		return errors.Join(cause, fmt.Errorf("unable to list k8s deployments: %w", err))
+	}
+	if len(owned.Items) > 0 {
+		return cause
+	}
+	l.Info("Skipping Temporal cleanup: this WorkerDeployment never reconciled, so it created no Temporal state",
+		"error", cause.Error())
+	r.Recorder.Eventf(workerDeploy, corev1.EventTypeWarning, "TemporalCleanupSkipped",
+		"Releasing the finalizer without Temporal cleanup: this WorkerDeployment never reconciled, so it created no Temporal state (%v)", cause)
 	return nil
 }
 
