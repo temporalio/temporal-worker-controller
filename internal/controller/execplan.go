@@ -104,8 +104,9 @@ func (r *WorkerDeploymentReconciler) executeK8sOperations(ctx context.Context, l
 			continue
 		}
 		if !controlledByWRT(obj, res) {
-			// The copy this ref names does not exist, so its status entry can be pruned. Some refs
-			// are planned again every cycle, so this is only logged at debug verbosity.
+			// The resource is not this WRT's copy, so the copy the ref names is gone and its status
+			// entry can be pruned. Some refs are planned again every cycle, so this is only logged
+			// at debug verbosity.
 			deletedWorkerResources = append(deletedWorkerResources, res)
 			l.V(1).Info("skipping delete of a resource the WorkerResourceTemplate does not control",
 				"apiVersion", res.APIVersion, "kind", res.Kind, "name", res.Name,
