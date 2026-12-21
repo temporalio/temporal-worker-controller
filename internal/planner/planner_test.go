@@ -19,6 +19,7 @@ import (
 	"github.com/temporalio/temporal-worker-controller/internal/defaults"
 	"github.com/temporalio/temporal-worker-controller/internal/k8s"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
+	"github.com/temporalio/temporal-worker-controller/internal/testhelpers"
 	"github.com/temporalio/temporal-worker-controller/internal/testhelpers/testlogr"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -52,11 +53,11 @@ func TestGeneratePlan(t *testing.T) {
 	}{
 		{
 			name: "empty state creates new deployment",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments:       map[string]*appsv1.Deployment{},
 				DeploymentsByTime: []*appsv1.Deployment{},
 				DeploymentRefs:    map[string]*corev1.ObjectReference{},
-			},
+			}),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Replicas: func() *int32 { r := int32(1); return &r }(),
 			},
@@ -68,7 +69,7 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "drained version gets deleted",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(0),
 					"456": createDeploymentWithDefaultConnectionSpecHash(1),
@@ -77,7 +78,7 @@ func TestGeneratePlan(t *testing.T) {
 					createDeploymentWithDefaultConnectionSpecHash(0),
 					createDeploymentWithDefaultConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -122,7 +123,7 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "deployment needs to be scaled",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 				},
@@ -132,7 +133,7 @@ func TestGeneratePlan(t *testing.T) {
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"123": {Name: "test-123"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -160,7 +161,7 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "rollback scenario - target equals current but deprecated version is ramping",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(3),
 					"456": createDeploymentWithDefaultConnectionSpecHash(3),
@@ -173,7 +174,7 @@ func TestGeneratePlan(t *testing.T) {
 					"123": {Name: "test-123"},
 					"456": {Name: "test-456"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				CurrentVersion: &temporaliov1alpha1.CurrentWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -224,11 +225,11 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "should not create deployment when version limit (ineligible for deletion) is reached",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments:       map[string]*appsv1.Deployment{},
 				DeploymentsByTime: []*appsv1.Deployment{},
 				DeploymentRefs:    map[string]*corev1.ObjectReference{},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -258,11 +259,11 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "should create deployment when version limit (ineligible for deletion) is not reached",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments:       map[string]*appsv1.Deployment{},
 				DeploymentsByTime: []*appsv1.Deployment{},
 				DeploymentRefs:    map[string]*corev1.ObjectReference{},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				VersionCount: 5,
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
@@ -292,12 +293,12 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "update deployment when target version, with an existing deployment, has an expired connection spec hash",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithExpiredConnectionSpecHash(1),
 					"456": createDeploymentWithDefaultConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -325,13 +326,13 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "update deployment when a deprecated version has an expired connection spec hash",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 					"456": createDeploymentWithDefaultConnectionSpecHash(1),
 					"789": createDeploymentWithExpiredConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -368,13 +369,13 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "connection change updates target and current but not deprecated (pinned)",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithExpiredConnectionSpecHash(1),
 					"456": createDeploymentWithExpiredConnectionSpecHash(1),
 					"789": createDeploymentWithExpiredConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -411,14 +412,14 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "multiple deprecated versions with expired hashes are all pinned",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 					"456": createDeploymentWithDefaultConnectionSpecHash(1),
 					"789": createDeploymentWithExpiredConnectionSpecHash(1),
 					"101": createDeploymentWithExpiredConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -462,12 +463,12 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "update deployment when current version has an expired connection spec hash",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 					"456": createDeploymentWithExpiredConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -495,14 +496,14 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "one WRT with two deployments produces two worker resource applies",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 					"build-b": createDeploymentWithUID("worker-build-b", "uid-b"),
 				},
 				DeploymentsByTime: []*appsv1.Deployment{},
 				DeploymentRefs:    map[string]*corev1.ObjectReference{},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -527,13 +528,13 @@ func TestGeneratePlan(t *testing.T) {
 		},
 		{
 			name: "no WRTs produces no worker resource applies",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 				},
 				DeploymentsByTime: []*appsv1.Deployment{},
 				DeploymentRefs:    map[string]*corev1.ObjectReference{},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -556,7 +557,7 @@ func TestGeneratePlan(t *testing.T) {
 			// VersionConfig is non-nil because a new healthy target needs to be promoted.
 			// With empty ManagerIdentity the controller should claim before promoting.
 			name: "claims manager identity when ManagerIdentity is empty and a version config change is pending",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"oldbuild": createDeploymentWithDefaultConnectionSpecHash(1),
 					"newbuild": createDeploymentWithDefaultConnectionSpecHash(1),
@@ -565,7 +566,7 @@ func TestGeneratePlan(t *testing.T) {
 					"oldbuild": {Name: "test-oldbuild"},
 					"newbuild": {Name: "test-newbuild"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -603,7 +604,7 @@ func TestGeneratePlan(t *testing.T) {
 		{
 			// Same routing change scenario but ManagerIdentity is already set — no claim.
 			name: "does not claim manager identity when ManagerIdentity is already set",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"oldbuild": createDeploymentWithDefaultConnectionSpecHash(1),
 					"newbuild": createDeploymentWithDefaultConnectionSpecHash(1),
@@ -612,7 +613,7 @@ func TestGeneratePlan(t *testing.T) {
 					"oldbuild": {Name: "test-oldbuild"},
 					"newbuild": {Name: "test-newbuild"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -666,7 +667,7 @@ func TestGeneratePlan(t *testing.T) {
 
 			assert.Equal(t, tc.expectDelete, len(plan.DeleteDeployments), "unexpected number of deletions")
 			assert.Equal(t, tc.expectScale, len(plan.ScaleDeployments), "unexpected number of scales")
-			assert.Equal(t, tc.expectCreate, plan.ShouldCreateDeployment, "unexpected create flag")
+			assert.Equal(t, tc.expectCreate, len(plan.CreateDeploymentWorkerGroups) > 0, "unexpected create flag")
 			assert.Equal(t, tc.expectUpdate, len(plan.UpdateDeployments), "unexpected number of updates")
 			assert.Equal(t, tc.expectWorkflow, len(plan.TestWorkflows), "unexpected number of test workflows")
 			assert.Equal(t, tc.expectConfig, plan.VersionConfig != nil, "unexpected version config presence")
@@ -701,11 +702,11 @@ func TestGetDeleteDeployments(t *testing.T) {
 	}{
 		{
 			name: "drained version should be deleted",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
 					{
@@ -740,11 +741,11 @@ func TestGetDeleteDeployments(t *testing.T) {
 			// would fail. Deleting the Deployment now would strand that server-side version
 			// record with no way to retry (see execplan.deleteDeprecatedVersions), so hold off.
 			name: "drained long enough and scaled to zero in spec, but not eligible for deletion - not deleted",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"789": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
 					{
@@ -771,11 +772,11 @@ func TestGetDeleteDeployments(t *testing.T) {
 		},
 		{
 			name: "not yet drained long enough",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"456": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
 					{
@@ -801,12 +802,12 @@ func TestGetDeleteDeployments(t *testing.T) {
 		},
 		{
 			name: "not registered version should be deleted",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 					"456": createDeploymentWithDefaultConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -833,12 +834,12 @@ func TestGetDeleteDeployments(t *testing.T) {
 		},
 		{
 			name: "not registered version should NOT be deleted, deployment not found in temporal",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 					"456": createDeploymentWithDefaultConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -868,11 +869,11 @@ func TestGetDeleteDeployments(t *testing.T) {
 			// (e.g. workflows moved onto it with a Versioning Override) must not be deleted,
 			// even if a DrainedSince from its earlier drain is older than the sunset delays.
 			name: "draining version at 0 replicas with stale DrainedSince is not deleted",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
 					{
@@ -923,11 +924,11 @@ func TestGetScaleDeployments(t *testing.T) {
 	}{
 		{
 			name: "current version needs scaling",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -951,12 +952,12 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "drained version needs scaling down",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"123": createDeploymentWithDefaultConnectionSpecHash(1),
 					"456": createDeploymentWithDefaultConnectionSpecHash(2),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -988,11 +989,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version at 0 replicas is scaled back up",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1018,11 +1019,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version at 0 replicas is scaled to 1 when a scaler manages replicas",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1043,6 +1044,36 @@ func TestGetScaleDeployments(t *testing.T) {
 			},
 			spec:         &temporaliov1alpha1.WorkerDeploymentSpec{}, // scaler managed
 			expectScales: map[string]uint32{"test-old": 1},
+		},
+		{
+			name: "draining version at 0 replicas is scaled back up to spec.deployment.replicas",
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
+				Deployments: map[string]*appsv1.Deployment{
+					"old": createDeploymentWithDefaultConnectionSpecHash(0),
+				},
+			}),
+			status: &temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
+					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+						BuildID:    "new",
+						Status:     temporaliov1alpha1.VersionStatusCurrent,
+						Deployment: &corev1.ObjectReference{Name: "test-new"},
+					},
+				},
+				DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+					{
+						BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
+							BuildID:    "old",
+							Status:     temporaliov1alpha1.VersionStatusDraining,
+							Deployment: &corev1.ObjectReference{Name: "test-old"},
+						},
+					},
+				},
+			},
+			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
+				Deployment: &appsv1.DeploymentSpec{Replicas: func() *int32 { r := int32(3); return &r }()},
+			},
+			expectScales: map[string]uint32{"test-old": 3},
 		},
 		{
 			name:     "draining version at 0 replicas is left at 0 when KEDA scales from 0",
@@ -1109,13 +1140,13 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version with pollers is left untouched",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					// Intentionally different from spec.Replicas. If the count was overwritten
 					// but is not 0, the draining version is left at that count.
 					"old": createDeploymentWithDefaultConnectionSpecHash(2),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1141,11 +1172,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version at 0 is left alone when the WD is scaled to 0",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1171,11 +1202,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version at 0 replicas is scaled back up to deployment.replicas",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: drainingVersionStatus(),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Deployment: &appsv1.DeploymentSpec{Replicas: int32Ptr(3)},
@@ -1184,11 +1215,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version at 0 is left alone when deployment.replicas is 0",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: drainingVersionStatus(),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Deployment: &appsv1.DeploymentSpec{Replicas: int32Ptr(0)},
@@ -1197,12 +1228,12 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version is scaled to drainingDeployment.replicas",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"new": createDeploymentWithDefaultConnectionSpecHash(3),
 					"old": createDeploymentWithDefaultConnectionSpecHash(3),
 				},
-			},
+			}),
 			status: drainingVersionStatus(),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Deployment:         &appsv1.DeploymentSpec{Replicas: int32Ptr(3)},
@@ -1212,11 +1243,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version is scaled to drainingDeployment.replicas with deprecated spec.replicas",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(3),
 				},
-			},
+			}),
 			status: drainingVersionStatus(),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Replicas:           int32Ptr(3),
@@ -1226,11 +1257,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "draining version stays at drainingDeployment.replicas when the WD is scaled to 0",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(1),
 				},
-			},
+			}),
 			status: drainingVersionStatus(),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Deployment:         &appsv1.DeploymentSpec{Replicas: int32Ptr(0)},
@@ -1240,11 +1271,11 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "drainingDeployment.replicas is ignored when a scaler manages replicas",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(4),
 				},
-			},
+			}),
 			status: drainingVersionStatus(),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Deployment:         &appsv1.DeploymentSpec{},
@@ -1256,11 +1287,11 @@ func TestGetScaleDeployments(t *testing.T) {
 			// drainingDeployment.replicas must not turn off the scale-from-0 repair
 			// when a scaler manages replicas.
 			name: "draining version at 0 is scaled to 1 when a scaler manages replicas and drainingDeployment.replicas is set",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			status: drainingVersionStatus(),
 			spec: &temporaliov1alpha1.WorkerDeploymentSpec{
 				Deployment:         &appsv1.DeploymentSpec{},
@@ -1270,14 +1301,14 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "inactive non-target version needs scaling down",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"a": createDeploymentWithDefaultConnectionSpecHash(1),
 				},
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"a": {Name: "test-a"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1303,14 +1334,14 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "ramping version needs scaling up",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"b": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"b": {Name: "test-b"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1330,14 +1361,14 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "inactive target version needs scaling up",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"a": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"a": {Name: "test-a"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1363,7 +1394,7 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "HPA mode: rolled-back target was drained to zero, scale it back to 1",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					// The rolled-back target: exists, Spec.Replicas was explicitly set to 0 by drain
 					"old": createDeploymentWithDefaultConnectionSpecHash(0),
@@ -1371,7 +1402,7 @@ func TestGetScaleDeployments(t *testing.T) {
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"old": {Name: "test-old"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1394,7 +1425,7 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "HPA mode: target deployment is brand-new (Spec.Replicas nil), no explicit scale needed",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					// New deployment created with nil replicas — Deployment controller defaults to 1.
 					// Spec.Replicas is nil, so the condition d.Spec.Replicas != nil && *d.Spec.Replicas == 0 is false.
@@ -1406,7 +1437,7 @@ func TestGetScaleDeployments(t *testing.T) {
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"new": {Name: "test-new"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1421,14 +1452,14 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "HPA mode: target has positive Spec.Replicas already (HPA managing), no explicit scale",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"old": createDeploymentWithDefaultConnectionSpecHash(3),
 				},
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"old": {Name: "test-old"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1450,14 +1481,14 @@ func TestGetScaleDeployments(t *testing.T) {
 		},
 		{
 			name: "don't scale down drained deployment before delay",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"b": createDeploymentWithDefaultConnectionSpecHash(3),
 				},
 				DeploymentRefs: map[string]*corev1.ObjectReference{
 					"b": {Name: "test-b"},
 				},
-			},
+			}),
 			status: &temporaliov1alpha1.WorkerDeploymentStatus{
 				TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
 					BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{
@@ -1524,7 +1555,7 @@ func TestUpdateDeploymentWithPodTemplateSpec_ReplicasNilPreserved(t *testing.T) 
 		},
 	}
 	spec := &temporaliov1alpha1.WorkerDeploymentSpec{} // spec.Replicas == nil
-	updateDeploymentWithPodTemplateSpec(dep, spec, temporaliov1alpha1.ConnectionSpec{})
+	updateDeploymentWithPodTemplateSpec(dep, spec.DeploymentSpec(), spec.WorkerOptions.TemporalNamespace, temporaliov1alpha1.ConnectionSpec{})
 	require.NotNil(t, dep.Spec.Replicas)
 	assert.Equal(t, int32(5), *dep.Spec.Replicas, "replicas must be preserved when spec.Replicas is nil")
 }
@@ -1548,7 +1579,7 @@ func TestUpdateDeploymentWithPodTemplateSpec_StrategyApplied(t *testing.T) {
 			},
 		},
 	}
-	updateDeploymentWithPodTemplateSpec(dep, spec, temporaliov1alpha1.ConnectionSpec{})
+	updateDeploymentWithPodTemplateSpec(dep, spec.DeploymentSpec(), spec.WorkerOptions.TemporalNamespace, temporaliov1alpha1.ConnectionSpec{})
 	assert.Equal(t, appsv1.RollingUpdateDeploymentStrategyType, dep.Spec.Strategy.Type)
 	require.NotNil(t, dep.Spec.Strategy.RollingUpdate)
 	assert.Equal(t, maxUnavailable, *dep.Spec.Strategy.RollingUpdate.MaxUnavailable)
@@ -1593,9 +1624,9 @@ func TestGetUpdateDeployments_StrategyReconcile(t *testing.T) {
 			BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{BuildID: "v1"},
 		},
 	}
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{"v1": deployment},
-	}
+	})
 
 	t.Run("updates when strategy differs", func(t *testing.T) {
 		updates := getUpdateDeployments(k8sState, status, desiredSpec, temporaliov1alpha1.ConnectionSpec{})
@@ -2666,7 +2697,7 @@ func TestComplexVersionStateScenarios(t *testing.T) {
 	}{
 		{
 			name: "multiple deprecated versions in different states",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"a": createDeploymentWithDefaultConnectionSpecHash(5),
 					"b": createDeploymentWithDefaultConnectionSpecHash(3),
@@ -2674,7 +2705,7 @@ func TestComplexVersionStateScenarios(t *testing.T) {
 					"d": createDeploymentWithDefaultConnectionSpecHash(1),
 					"e": createDeploymentWithDefaultConnectionSpecHash(0),
 				},
-			},
+			}),
 			config: &Config{
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{},
 			},
@@ -2737,11 +2768,11 @@ func TestComplexVersionStateScenarios(t *testing.T) {
 		},
 		{
 			name: "draining version not scaled down before delay",
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"a": createDeploymentWithDefaultConnectionSpecHash(3),
 				},
-			},
+			}),
 			config: &Config{
 				RolloutStrategy: temporaliov1alpha1.RolloutStrategy{},
 			},
@@ -3019,7 +3050,10 @@ func TestCheckAndUpdateDeploymentConnectionSpec(t *testing.T) {
 				k8sState.Deployments[buildID] = tt.existingDeployment
 			}
 
-			result := checkAndUpdateDeploymentConnectionSpec(buildID, k8sState, tt.newConnection)
+			var result *appsv1.Deployment
+			if d, ok := k8sState.Deployments[buildID]; ok && updateDeploymentConnectionIfStale(d, tt.newConnection) {
+				result = d
+			}
 
 			if !tt.expectUpdate {
 				assert.Nil(t, result, "Expected no update, but got deployment")
@@ -3126,10 +3160,8 @@ func TestUpdateDeploymentWithConnection_AuthModeTransitions(t *testing.T) {
 	run := func(existing temporaliov1alpha1.ConnectionSpec, newConn temporaliov1alpha1.ConnectionSpec, image string) *appsv1.Deployment {
 		dep := createTestDeploymentWithConnection("test-worker", "v1", existing)
 		dep.Spec.Template.Spec.Containers[0].Image = image
-		k8sState := &k8s.DeploymentState{Deployments: map[string]*appsv1.Deployment{"v1": dep}}
-		result := checkAndUpdateDeploymentConnectionSpec("v1", k8sState, newConn)
-		require.NotNil(t, result, "connection change should trigger an update")
-		return result
+		require.True(t, updateDeploymentConnectionIfStale(dep, newConn), "connection change should trigger an update")
+		return dep
 	}
 
 	t.Run("mTLS to API key", func(t *testing.T) {
@@ -3522,7 +3554,10 @@ func TestCheckAndUpdateDeploymentPodTemplateSpec(t *testing.T) {
 			}
 
 			originalSpec := tt.newSpec.DeepCopy()
-			result := checkAndUpdateDeploymentPodTemplateSpec(buildID, k8sState, tt.newSpec, tt.connection)
+			var result *appsv1.Deployment
+			if d, ok := k8sState.Deployments[buildID]; ok && checkAndUpdateGroupPodTemplateSpec(d, tt.newSpec, tt.connection) {
+				result = d
+			}
 			assert.Equal(t, originalSpec, tt.newSpec, "Controller modifications must not mutate the worker spec")
 
 			if !tt.expectUpdate {
@@ -3551,7 +3586,7 @@ func TestCheckAndUpdateDeploymentPodTemplateSpec(t *testing.T) {
 			}
 			assert.True(t, found, "Should find TEMPORAL_WORKER_BUILD_ID environment variable")
 
-			assert.Nil(t, checkAndUpdateDeploymentPodTemplateSpec(buildID, k8sState, tt.newSpec, tt.connection),
+			assert.False(t, checkAndUpdateGroupPodTemplateSpec(result, tt.newSpec, tt.connection),
 				"An unchanged pod template should not trigger another update")
 		})
 	}
@@ -4046,11 +4081,11 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 		{
 			name: "no WRTs produces no applies",
 			wrts: nil,
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 				},
-			},
+			}),
 			expectCount: 0,
 		},
 		{
@@ -4058,9 +4093,9 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
 				createTestWRT("my-hpa", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{},
-			},
+			}),
 			expectCount: 0,
 		},
 		{
@@ -4068,11 +4103,11 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
 				createTestWRT("my-hpa", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 				},
-			},
+			}),
 			expectCount: 1,
 		},
 		{
@@ -4080,12 +4115,12 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
 				createTestWRT("my-hpa", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 					"build-b": createDeploymentWithUID("worker-build-b", "uid-b"),
 				},
-			},
+			}),
 			expectCount: 2,
 		},
 		{
@@ -4094,11 +4129,11 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 				createTestWRT("my-hpa", "my-worker"),
 				createTestWRT("my-pdb", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 				},
-			},
+			}),
 			expectCount: 2,
 		},
 		{
@@ -4107,12 +4142,12 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 				createTestWRT("my-hpa", "my-worker"),
 				createTestWRT("my-pdb", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 					"build-b": createDeploymentWithUID("worker-build-b", "uid-b"),
 				},
-			},
+			}),
 			expectCount: 4,
 		},
 		{
@@ -4127,11 +4162,11 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 				},
 				createTestWRT("my-hpa", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 				},
-			},
+			}),
 			expectCount: 1, // only the valid WRT
 		},
 		{
@@ -4140,11 +4175,11 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 				createTestWRTWithInvalidTemplate("bad-template", "my-worker"),
 				createTestWRT("my-hpa", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 				},
-			},
+			}),
 			expectCount: 2, // 1 render-error entry + 1 valid apply
 		},
 		{
@@ -4152,12 +4187,12 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 			wrts: []temporaliov1alpha1.WorkerResourceTemplate{
 				createTestWRT("my-hpa", "my-worker"),
 			},
-			k8sState: &k8s.DeploymentState{
+			k8sState: testhelpers.DefaultGroupState(&k8s.DeploymentState{
 				Deployments: map[string]*appsv1.Deployment{
 					"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 					"build-b": createDeploymentWithUID("worker-build-b", "uid-b"),
 				},
-			},
+			}),
 			deleteDeployments: []*appsv1.Deployment{
 				createDeploymentWithUID("worker-build-b", "uid-b"),
 			},
@@ -4174,11 +4209,11 @@ func TestGetWorkerResourceApplies(t *testing.T) {
 }
 
 func TestGetWorkerResourceApplies_RenderError(t *testing.T) {
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 		},
-	}
+	})
 	wrts := []temporaliov1alpha1.WorkerResourceTemplate{
 		createTestWRTWithInvalidTemplate("bad-template", "my-worker"),
 		createTestWRT("my-hpa", "my-worker"),
@@ -4210,11 +4245,11 @@ func TestGetWorkerResourceApplies_RenderError(t *testing.T) {
 func TestGetWorkerResourceApplies_ApplyContents(t *testing.T) {
 	wrt := createTestWRT("my-hpa", "my-worker")
 	deployment := createDeploymentWithUID("my-worker-build-abc", "uid-abc")
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-abc": deployment,
 		},
-	}
+	})
 
 	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 1)
@@ -4311,11 +4346,11 @@ func createTestScaledObjectWRT(name, workerDeploymentRefName string, minReplicaC
 // drainingOldAtZeroState and drainingOldAtZeroStatus describe a Draining version "old" whose
 // Deployment is at 0 replicas, next to the Current version "new".
 func drainingOldAtZeroState() *k8s.DeploymentState {
-	return &k8s.DeploymentState{
+	return testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"old": createDeploymentWithDefaultConnectionSpecHash(0),
 		},
-	}
+	})
 }
 
 func drainingOldAtZeroStatus() *temporaliov1alpha1.WorkerDeploymentStatus {
@@ -4383,9 +4418,9 @@ func TestGetWorkerResourceApplies_MatchLabelsInjection(t *testing.T) {
 	}
 
 	deployment := createDeploymentWithUID("my-worker-build-abc", "uid-abc")
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{"build-abc": deployment},
-	}
+	})
 
 	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, testWRTAllowedKinds)
 	require.Len(t, applies, 1)
@@ -4432,11 +4467,11 @@ func TestGetWorkerResourceApplies_StripsTemporalMetricLabelPrefix(t *testing.T) 
 			Template:            runtime.RawExtension{Raw: raw},
 		},
 	}
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-abc": createDeploymentWithUID("my-worker-build-abc", "uid-abc"),
 		},
-	}
+	})
 
 	applies := getWorkerResourceApplies(
 		logr.Discard(),
@@ -4489,11 +4524,11 @@ func TestGetWorkerResourceApplies_WPAMetricSelectorInjection(t *testing.T) {
 			Template:            runtime.RawExtension{Raw: raw},
 		},
 	}
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-abc": createDeploymentWithUID("my-worker-build-abc", "uid-abc"),
 		},
-	}
+	})
 
 	tests := []struct {
 		name        string
@@ -4584,26 +4619,14 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 		return d
 	}
 
-	// stateWith builds a DeploymentState containing the given deployments keyed by
-	// their build-id label, mirroring k8s.GetDeploymentState.
-	stateWith := func(deps ...*appsv1.Deployment) *k8s.DeploymentState {
-		state := &k8s.DeploymentState{Deployments: make(map[string]*appsv1.Deployment)}
-		for _, d := range deps {
-			if bid := d.Labels[k8s.BuildIDLabel]; bid != "" {
-				state.Deployments[bid] = d
-			}
-		}
-		return state
-	}
-
 	t.Run("no delete deployments and no status entries produces no refs", func(t *testing.T) {
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, nil, stateWith(), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, nil, k8s.NewDeploymentState(), nil, nil)
 		assert.Nil(t, refs)
 	})
 
 	t.Run("no wrts produces no refs", func(t *testing.T) {
 		dep := makeDeployment("worker-abc", "abc")
-		refs := getDeleteWorkerResources(nil, []*appsv1.Deployment{dep}, stateWith(dep), nil, nil)
+		refs := getDeleteWorkerResources(nil, []*appsv1.Deployment{dep}, k8s.NewDeploymentState(dep), nil, nil)
 		assert.Nil(t, refs)
 	})
 
@@ -4611,7 +4634,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 		// The resource name must be computable even when wrt.Status.Versions is empty —
 		// i.e. the WRT was never applied for this buildID before the Deployment was deleted.
 		dep := makeDeployment("worker-build-abc", "build-abc")
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, []*appsv1.Deployment{dep}, stateWith(dep), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, []*appsv1.Deployment{dep}, k8s.NewDeploymentState(dep), nil, nil)
 		require.Len(t, refs, 1)
 		expectedName := k8s.ComputeWorkerResourceTemplateName("my-worker", "my-hpa", "build-abc")
 		assert.Equal(t, expectedName, refs[0].Name)
@@ -4638,7 +4661,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 			},
 		}
 		dep := makeDeployment("worker-build-abc", "build-abc")
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt, wrt2}, []*appsv1.Deployment{dep}, stateWith(dep), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt, wrt2}, []*appsv1.Deployment{dep}, k8s.NewDeploymentState(dep), nil, nil)
 		require.Len(t, refs, 2)
 		kinds := map[string]bool{refs[0].Kind: true, refs[1].Kind: true}
 		assert.True(t, kinds["HorizontalPodAutoscaler"], "expected HPA ref")
@@ -4648,7 +4671,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 	t.Run("single WRT × multiple deployments produces one ref per deployment", func(t *testing.T) {
 		dep1 := makeDeployment("worker-abc", "build-abc")
 		dep2 := makeDeployment("worker-def", "build-def")
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, []*appsv1.Deployment{dep1, dep2}, stateWith(dep1, dep2), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, []*appsv1.Deployment{dep1, dep2}, k8s.NewDeploymentState(dep1, dep2), nil, nil)
 		require.Len(t, refs, 2)
 		names := map[string]bool{refs[0].Name: true, refs[1].Name: true}
 		assert.True(t, names[k8s.ComputeWorkerResourceTemplateName("my-worker", "my-hpa", "build-abc")])
@@ -4659,7 +4682,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 		dep := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "worker-no-label"},
 		}
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, []*appsv1.Deployment{dep}, stateWith(dep), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{wrt}, []*appsv1.Deployment{dep}, k8s.NewDeploymentState(dep), nil, nil)
 		assert.Nil(t, refs)
 	})
 
@@ -4672,7 +4695,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 			},
 		}
 		dep := makeDeployment("worker-abc", "build-abc")
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{badWRT, wrt}, []*appsv1.Deployment{dep}, stateWith(dep), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{badWRT, wrt}, []*appsv1.Deployment{dep}, k8s.NewDeploymentState(dep), nil, nil)
 		require.Len(t, refs, 1) // only the valid WRT
 		assert.Equal(t, "HorizontalPodAutoscaler", refs[0].Kind)
 	})
@@ -4686,7 +4709,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 		orphanWRT.Status.Versions = []temporaliov1alpha1.WorkerResourceTemplateVersionStatus{
 			{BuildID: "build-gone", LastAppliedHash: "somehash", ResourceName: "stale-resource"},
 		}
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{orphanWRT}, nil, stateWith(), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{orphanWRT}, nil, k8s.NewDeploymentState(), nil, nil)
 		require.Len(t, refs, 1)
 		assert.Equal(t, k8s.ComputeWorkerResourceTemplateName("my-worker", "my-hpa", "build-gone"), refs[0].Name)
 		assert.Equal(t, "autoscaling/v2", refs[0].APIVersion)
@@ -4701,7 +4724,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 			{BuildID: "build-abc", LastAppliedHash: "somehash"},
 		}
 		dep := makeDeployment("worker-build-abc", "build-abc")
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{liveWRT}, nil, stateWith(dep), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{liveWRT}, nil, k8s.NewDeploymentState(dep), nil, nil)
 		assert.Nil(t, refs)
 	})
 
@@ -4713,7 +4736,7 @@ func TestGetDeleteWorkerResources(t *testing.T) {
 			{BuildID: "build-abc", LastAppliedHash: "somehash"},
 		}
 		dep := makeDeployment("worker-build-abc", "build-abc")
-		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{entryWRT}, []*appsv1.Deployment{dep}, stateWith(dep), nil, nil)
+		refs := getDeleteWorkerResources([]temporaliov1alpha1.WorkerResourceTemplate{entryWRT}, []*appsv1.Deployment{dep}, k8s.NewDeploymentState(dep), nil, nil)
 		require.Len(t, refs, 1)
 		assert.Equal(t, "build-abc", refs[0].BuildID)
 	})
@@ -5309,12 +5332,12 @@ func TestGetTestWorkflows_CarriesEncodingAndMessageType(t *testing.T) {
 // Resources that do not drive replicas are unaffected and keep being applied until their
 // k8s Deployment is deleted.
 func TestGetWorkerResourceApplies_SunsetBuildIDs(t *testing.T) {
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 			"build-b": createDeploymentWithUID("worker-build-b", "uid-b"),
 		},
-	}
+	})
 	hpa := createTestWRT("my-hpa", "my-worker")
 	pdb := createTestPDBWRT("my-pdb", "my-worker")
 	dpa := createTestDPAWRT("my-dpa", "my-worker")
@@ -5419,15 +5442,6 @@ func TestGetDeleteWorkerResources_SunsetBuildIDs(t *testing.T) {
 			},
 		}
 	}
-	stateWith := func(deps ...*appsv1.Deployment) *k8s.DeploymentState {
-		state := &k8s.DeploymentState{Deployments: make(map[string]*appsv1.Deployment)}
-		for _, d := range deps {
-			if bid := d.Labels[k8s.BuildIDLabel]; bid != "" {
-				state.Deployments[bid] = d
-			}
-		}
-		return state
-	}
 	withStatus := func(wrt temporaliov1alpha1.WorkerResourceTemplate, buildIDs ...string) temporaliov1alpha1.WorkerResourceTemplate {
 		out := *wrt.DeepCopy()
 		for _, bid := range buildIDs {
@@ -5440,23 +5454,25 @@ func TestGetDeleteWorkerResources_SunsetBuildIDs(t *testing.T) {
 	}
 	hpaRef := func(buildID string) WorkerResourceRef {
 		return WorkerResourceRef{
-			Namespace:  "default",
-			Name:       k8s.ComputeWorkerResourceTemplateName("my-worker", "my-hpa", buildID),
-			APIVersion: "autoscaling/v2",
-			Kind:       "HorizontalPodAutoscaler",
-			WRTName:    "my-hpa",
-			BuildID:    buildID,
+			Namespace:   "default",
+			Name:        k8s.ComputeWorkerResourceTemplateName("my-worker", "my-hpa", buildID),
+			APIVersion:  "autoscaling/v2",
+			Kind:        "HorizontalPodAutoscaler",
+			WRTName:     "my-hpa",
+			BuildID:     buildID,
+			WorkerGroup: temporaliov1alpha1.DefaultWorkerGroupName,
 		}
 	}
 
 	dpaRef := func(buildID string) WorkerResourceRef {
 		return WorkerResourceRef{
-			Namespace:  "default",
-			Name:       k8s.ComputeWorkerResourceTemplateName("my-worker", "my-dpa", buildID),
-			APIVersion: "datadoghq.com/v1alpha2",
-			Kind:       "DatadogPodAutoscaler",
-			WRTName:    "my-dpa",
-			BuildID:    buildID,
+			Namespace:   "default",
+			Name:        k8s.ComputeWorkerResourceTemplateName("my-worker", "my-dpa", buildID),
+			APIVersion:  "datadoghq.com/v1alpha2",
+			Kind:        "DatadogPodAutoscaler",
+			WRTName:     "my-dpa",
+			BuildID:     buildID,
+			WorkerGroup: temporaliov1alpha1.DefaultWorkerGroupName,
 		}
 	}
 
@@ -5533,7 +5549,7 @@ func TestGetDeleteWorkerResources_SunsetBuildIDs(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			refs := getDeleteWorkerResources(tc.wrts, tc.deleteDeployments, stateWith(depA, depB), tc.sunsetBuildIDs, nil)
+			refs := getDeleteWorkerResources(tc.wrts, tc.deleteDeployments, k8s.NewDeploymentState(depA, depB), tc.sunsetBuildIDs, nil)
 			assert.ElementsMatch(t, tc.expectRefs, refs)
 		})
 	}
@@ -5698,14 +5714,14 @@ func TestGetWorkerResourceApplies_VersionStatuses(t *testing.T) {
 		draining = temporaliov1alpha1.VersionStatusDraining
 		drained  = temporaliov1alpha1.VersionStatusDrained
 	)
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-cur":     createDeploymentWithUID("worker-build-cur", "uid-cur"),
 			"build-ramp":    createDeploymentWithUID("worker-build-ramp", "uid-ramp"),
 			"build-drain":   createDeploymentWithUID("worker-build-drain", "uid-drain"),
 			"build-drained": createDeploymentWithUID("worker-build-drained", "uid-drained"),
 		},
-	}
+	})
 	versionStatuses := map[string]temporaliov1alpha1.VersionStatus{
 		"build-cur":     current,
 		"build-ramp":    ramping,
@@ -5793,13 +5809,13 @@ func TestGetDeleteWorkerResources_VersionStatuses(t *testing.T) {
 	}
 	depCur := makeDeployment("worker-build-cur", "build-cur")
 	depDrain := makeDeployment("worker-build-drain", "build-drain")
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-cur":     depCur,
 			"build-drain":   depDrain,
 			"build-unknown": makeDeployment("worker-build-unknown", "build-unknown"),
 		},
-	}
+	})
 	versionStatuses := map[string]temporaliov1alpha1.VersionStatus{
 		"build-cur":   current,
 		"build-drain": draining,
@@ -5816,12 +5832,13 @@ func TestGetDeleteWorkerResources_VersionStatuses(t *testing.T) {
 	}
 	pdbRef := func(buildID string) WorkerResourceRef {
 		return WorkerResourceRef{
-			Namespace:  "default",
-			Name:       k8s.ComputeWorkerResourceTemplateName("my-worker", "my-pdb", buildID),
-			APIVersion: "policy/v1",
-			Kind:       "PodDisruptionBudget",
-			WRTName:    "my-pdb",
-			BuildID:    buildID,
+			Namespace:   "default",
+			Name:        k8s.ComputeWorkerResourceTemplateName("my-worker", "my-pdb", buildID),
+			APIVersion:  "policy/v1",
+			Kind:        "PodDisruptionBudget",
+			WRTName:     "my-pdb",
+			BuildID:     buildID,
+			WorkerGroup: temporaliov1alpha1.DefaultWorkerGroupName,
 		}
 	}
 	pdb := createTestPDBWRT("my-pdb", "my-worker")
@@ -5991,13 +6008,13 @@ func TestGetVersionStatusByBuildID(t *testing.T) {
 // versionStatuses must keep its copies instead of deleting them, and a WRT without it keeps
 // rendering a copy for every version.
 func TestGeneratePlan_VersionStatusesWithoutTemporalState(t *testing.T) {
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 		},
 		DeploymentsByTime: []*appsv1.Deployment{},
 		DeploymentRefs:    map[string]*corev1.ObjectReference{},
-	}
+	})
 	// The status the controller generates for build-a when Temporal has no state for it.
 	status := &temporaliov1alpha1.WorkerDeploymentStatus{
 		TargetVersion: temporaliov1alpha1.TargetWorkerDeploymentVersion{
@@ -6101,11 +6118,11 @@ func TestDrainedVersionRevivedWhenDrainingAgain(t *testing.T) {
 			}
 
 			k8sStateWith := func(replicas int32) *k8s.DeploymentState {
-				return &k8s.DeploymentState{
+				return testhelpers.DefaultGroupState(&k8s.DeploymentState{
 					Deployments: map[string]*appsv1.Deployment{
 						buildID: createDeploymentWithDefaultConnectionSpecHash(replicas),
 					},
-				}
+				})
 			}
 			statusWith := func(versionStatus temporaliov1alpha1.VersionStatus, drainedSince *metav1.Time) *temporaliov1alpha1.WorkerDeploymentStatus {
 				return &temporaliov1alpha1.WorkerDeploymentStatus{
@@ -6215,7 +6232,7 @@ func TestGetDeleteDeployments_Inactive(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(d, s)
 			}
-			state := &k8s.DeploymentState{Deployments: map[string]*appsv1.Deployment{"old": d}}
+			state := testhelpers.DefaultGroupState(&k8s.DeploymentState{Deployments: map[string]*appsv1.Deployment{"old": d}})
 			deleted := getDeleteDeployments(state, s, &temporaliov1alpha1.WorkerDeploymentSpec{}, true)
 			assert.Equal(t, tc.wantDelete, len(deleted) == 1)
 			assert.Empty(t, getDeleteDeployments(state, s, &temporaliov1alpha1.WorkerDeploymentSpec{}, false))
@@ -6247,9 +6264,9 @@ func TestGetUpdateDeployments_DeploymentLabelsReconcile(t *testing.T) {
 			{BaseWorkerDeploymentVersion: temporaliov1alpha1.BaseWorkerDeploymentVersion{BuildID: "v1"}},
 		},
 	}
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{"v1": deprecated, "v2": target},
-	}
+	})
 
 	// A connection change queues the target Deployment first; its labels must land in the same write.
 	connection := temporaliov1alpha1.ConnectionSpec{HostPort: "temporal:7233"}
@@ -6280,11 +6297,11 @@ func TestGetUpdateDeployments_DeploymentLabelsReconcile(t *testing.T) {
 
 func TestGetWorkerResourceApplies_WRTAllowedKindsRejection(t *testing.T) {
 	wrt := createTestWRT("my-hpa", "my-worker")
-	k8sState := &k8s.DeploymentState{
+	k8sState := testhelpers.DefaultGroupState(&k8s.DeploymentState{
 		Deployments: map[string]*appsv1.Deployment{
 			"build-a": createDeploymentWithUID("worker-build-a", "uid-a"),
 		},
-	}
+	})
 
 	applies := getWorkerResourceApplies(logr.Discard(), []temporaliov1alpha1.WorkerResourceTemplate{wrt}, k8sState, "test-temporal-ns", nil, nil, nil, false, []string{"PodDisruptionBudget"})
 	require.Len(t, applies, 1)
@@ -6331,8 +6348,8 @@ func TestEnvVarPrefixKeptOnUpdates(t *testing.T) {
 
 		changed := createWorkerSpecWithBuildID("v1")
 		changed.Template.Spec.Containers[0].Image = "test-image:v2"
-		result := checkAndUpdateDeploymentPodTemplateSpec("v1", k8sState, changed, connection)
-		require.NotNil(t, result, "a pod template change should trigger an update")
+		result := k8sState.Deployments["v1"]
+		require.True(t, checkAndUpdateGroupPodTemplateSpec(result, changed, connection), "a pod template change should trigger an update")
 
 		env := envByName(result)
 		assert.Equal(t, "default/test-worker", env["ACME_TEMPORAL_DEPLOYMENT_NAME"].Value)
@@ -6359,8 +6376,8 @@ func TestEnvVarPrefixKeptOnUpdates(t *testing.T) {
 				Key:                  "key",
 			},
 		}
-		result := checkAndUpdateDeploymentConnectionSpec("v1", k8sState, apiKey)
-		require.NotNil(t, result, "a connection change should trigger an update")
+		result := k8sState.Deployments["v1"]
+		require.True(t, updateDeploymentConnectionIfStale(result, apiKey), "a connection change should trigger an update")
 
 		env := envByName(result)
 		assert.Equal(t, "regional:7233", env["ACME_TEMPORAL_ADDRESS"].Value)

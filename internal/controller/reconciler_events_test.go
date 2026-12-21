@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	temporaliov1alpha1 "github.com/temporalio/temporal-worker-controller/api/v1alpha1"
 	"github.com/temporalio/temporal-worker-controller/internal/controller/clientpool"
+	"github.com/temporalio/temporal-worker-controller/internal/k8s"
 	"github.com/temporalio/temporal-worker-controller/internal/planner"
 	"github.com/temporalio/temporal-worker-controller/internal/temporal"
 	"github.com/temporalio/temporal-worker-controller/pkg/controller/config"
@@ -262,12 +264,17 @@ type stubWDClient struct {
 
 func (s *stubWDClient) GetHandle(_ string) sdkclient.WorkerDeploymentHandle { return s.handle }
 
+func (s *stubWDClient) Delete(_ context.Context, _ sdkclient.WorkerDeploymentDeleteOptions) (sdkclient.WorkerDeploymentDeleteResponse, error) {
+	return sdkclient.WorkerDeploymentDeleteResponse{}, nil
+}
+
 // stubWorkflowServiceClient implements workflowservice.WorkflowServiceClient, returning
 // a valid empty response for DescribeWorkerDeployment (no versions, no routing config),
 // or a configurable error if describeDeploymentErr is set.
 type stubWorkflowServiceClient struct {
 	workflowservice.WorkflowServiceClient
 	describeDeploymentErr error
+	describedBuildIDs     *[]string
 }
 
 func (s *stubWorkflowServiceClient) DescribeWorkerDeployment(_ context.Context, _ *workflowservice.DescribeWorkerDeploymentRequest, _ ...grpc.CallOption) (*workflowservice.DescribeWorkerDeploymentResponse, error) {
@@ -281,7 +288,10 @@ func (s *stubWorkflowServiceClient) DescribeWorkerDeployment(_ context.Context, 
 	}, nil
 }
 
-func (s *stubWorkflowServiceClient) DescribeWorkerDeploymentVersion(_ context.Context, _ *workflowservice.DescribeWorkerDeploymentVersionRequest, _ ...grpc.CallOption) (*workflowservice.DescribeWorkerDeploymentVersionResponse, error) {
+func (s *stubWorkflowServiceClient) DescribeWorkerDeploymentVersion(_ context.Context, req *workflowservice.DescribeWorkerDeploymentVersionRequest, _ ...grpc.CallOption) (*workflowservice.DescribeWorkerDeploymentVersionResponse, error) {
+	if s.describedBuildIDs != nil {
+		*s.describedBuildIDs = append(*s.describedBuildIDs, req.GetDeploymentVersion().GetBuildId())
+	}
 	return nil, &serviceerror.NotFound{}
 }
 
@@ -292,6 +302,7 @@ type stubTemporalClient struct {
 	wdClient              sdkclient.WorkerDeploymentClient
 	execErr               error
 	describeDeploymentErr error
+	describedBuildIDs     []string
 }
 
 func (s *stubTemporalClient) WorkerDeploymentClient() sdkclient.WorkerDeploymentClient {
@@ -299,7 +310,7 @@ func (s *stubTemporalClient) WorkerDeploymentClient() sdkclient.WorkerDeployment
 }
 
 func (s *stubTemporalClient) WorkflowService() workflowservice.WorkflowServiceClient {
-	return &stubWorkflowServiceClient{describeDeploymentErr: s.describeDeploymentErr}
+	return &stubWorkflowServiceClient{describeDeploymentErr: s.describeDeploymentErr, describedBuildIDs: &s.describedBuildIDs}
 }
 
 func (s *stubTemporalClient) ExecuteWorkflow(_ context.Context, _ sdkclient.StartWorkflowOptions, _ interface{}, _ ...interface{}) (sdkclient.WorkflowRun, error) {
@@ -812,6 +823,43 @@ func TestReconcile_DescribeWorkerDeploymentNotFound(t *testing.T) {
 	assertNoEventEmitted(t, drainEvents(recorder), ReasonPlanGenerationFailed)
 }
 
+func TestReconcile_DescribesBuildsWithOnlyNamedWorkerGroupDeployments(t *testing.T) {
+	k8sNamespace := "default"
+	tc := makeNoCredsConnection("my-conn", k8sNamespace, "localhost:7233")
+	twd := makeWD("test-worker", k8sNamespace, tc.Name)
+	controller := true
+	orphan := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-worker-activities-old",
+			Namespace: k8sNamespace,
+			Labels: map[string]string{
+				k8s.WorkerDeploymentNameLabel: "test-worker",
+				k8s.BuildIDLabel:              "old",
+				k8s.WorkerGroupLabel:          "activities",
+			},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: temporaliov1alpha1.GroupVersion.String(),
+				Kind:       "WorkerDeployment",
+				Name:       twd.Name,
+				Controller: &controller,
+			}},
+		},
+	}
+	orphan.Spec.Selector = &metav1.LabelSelector{MatchLabels: maps.Clone(orphan.Labels)}
+
+	r, _ := newTestReconcilerWithInterceptors([]client.Object{twd, tc, orphan}, interceptor.Funcs{})
+	stub := newStubTemporalClient(nil)
+	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace), stub)
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: twd.Namespace},
+	})
+
+	require.NoError(t, err)
+	assert.Contains(t, stub.describedBuildIDs, "old",
+		"a build missing from the deployment summary must be described before it can map to NotRegistered")
+}
+
 // TestReconcile_SteadyState_SkipsStatusWrite verifies that once the rollout settles, a
 // reconcile that recomputes the same status does not send it back to the API server.
 func TestReconcile_SteadyState_SkipsStatusWrite(t *testing.T) {
@@ -937,9 +985,9 @@ func TestExecuteK8sOperations_EmitsEventOnFailure(t *testing.T) {
 				},
 			},
 			makePlan: func(ns string) *plan {
-				return &plan{CreateDeployment: &appsv1.Deployment{
+				return &plan{CreateDeployments: []*appsv1.Deployment{{
 					ObjectMeta: metav1.ObjectMeta{Name: "new-deploy", Namespace: ns},
-				}}
+				}}}
 			},
 			expectedReason: ReasonDeploymentCreateFailed,
 		},
