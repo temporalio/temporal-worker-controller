@@ -182,9 +182,11 @@ rollback:
 # Configuration for WorkerResourceTemplate objects.
 workerResourceTemplate:
   # hpaMatchLabelsStripTemporalPrefix removes the "temporal_" prefix from
-  # controller-managed HPA external metric matchLabels. Enable this for
-  # self-hosted Temporal Server metrics that use worker_deployment_name,
-  # worker_build_id, and namespace.
+  # controller-managed external metric matchLabels and rewrites the values to
+  # match Temporal Server's default Prometheus reporter (runes outside
+  # [A-Za-z0-9_] become "_"). Enable this for self-hosted metrics that use
+  # worker_deployment_name, worker_build_id, and namespace. Leave it off for
+  # Temporal Cloud OpenMetrics, which keeps hyphens in label values.
   hpaMatchLabelsStripTemporalPrefix: false
 
   # allowedResources defines which resource kinds may be embedded in WRT objects.

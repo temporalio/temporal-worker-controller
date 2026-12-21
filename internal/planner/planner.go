@@ -166,7 +166,8 @@ type Config struct {
 	// current for a return to it to be treated as a rollback. Zero disables rollback detection.
 	RollbackDetectionWindow time.Duration
 	// WRTHPAMatchLabelsStripTemporalPrefix removes the "temporal_" prefix from
-	// controller-managed external metric matchLabels.
+	// controller-managed external metric matchLabels and sanitizes the values
+	// to match Temporal Server's default Prometheus reporter.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
 
 	// WRTAllowedKinds is the list of kinds permitted as WorkerResourceTemplate

@@ -76,7 +76,7 @@ func main() {
 		&wrtHPAMatchLabelsStripTemporalPrefix,
 		"wrt-hpa-match-labels-strip-temporal-prefix",
 		wrtHPAMatchLabelsStripTemporalPrefix,
-		"Remove the temporal_ prefix from auto-injected WorkerResourceTemplate HPA external metric matchLabels.",
+		"Strip the temporal_ prefix from WorkerResourceTemplate external metric matchLabels and sanitize their values for Temporal Server's default Prometheus reporter.",
 	)
 	flag.StringVar(&serviceAccountTokenPath, "service-account-token-path", "",
 		"Shared controller token file for endpoints without a specific file. "+

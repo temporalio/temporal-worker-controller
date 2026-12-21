@@ -42,7 +42,9 @@ The controller auto-injects the fields below when you set them to `{}` (empty ob
 
 The Watermark Pod Autoscaler (`datadoghq.com/v1alpha1`) uses the same External metric shape with one field-name difference: its label selector lives at `spec.metrics[*].external.metricSelector` instead of `external.metric.selector`. The same three labels are injected there with the same opt-in semantics.
 
-For metrics backends that use Temporal Server's native label names, set the Helm value `workerResourceTemplate.hpaMatchLabelsStripTemporalPrefix: true` (or run the controller with `--wrt-hpa-match-labels-strip-temporal-prefix`). The controller will inject `worker_deployment_name`, `worker_build_id`, and `namespace` instead.
+For self-hosted Temporal Server metrics, set the Helm value `workerResourceTemplate.hpaMatchLabelsStripTemporalPrefix: true` (or run the controller with `--wrt-hpa-match-labels-strip-temporal-prefix`). The controller injects `worker_deployment_name`, `worker_build_id`, and `namespace`, and rewrites the values the way the server's default Prometheus reporter does: every character outside `[A-Za-z0-9_]` becomes `_`. An auto-generated Build ID `service-e86a427173154a90-db48` is selected as `service_e86a427173154a90_db48`, and a deployment `default/my-worker` is selected as `default_my_worker`. Leave the flag off for Temporal Cloud OpenMetrics, which keeps hyphens.
+
+KEDA's `temporal` trigger is not rewritten. `workerDeploymentName`, `workerDeploymentBuildId`, and `namespace` stay the identifiers the Temporal API expects.
 
 The webhook rejects any template that hardcodes `temporal_worker_deployment_name`, `temporal_worker_build_id`, or `temporal_namespace` in a metric selector — these are always controller-owned. When prefix stripping is enabled, it also rejects `worker_deployment_name`, `worker_build_id`, and `namespace`.
 
@@ -58,7 +60,7 @@ Any string in `spec.template` may contain these tokens. The controller replaces 
 
 The values are the same ones appended to `spec.metrics[*].external.metric.selector.matchLabels`. The controller replaces the exact token, the same way an empty `matchLabels: {}` or `""` opts in to injection.
 
-When `workerResourceTemplate.hpaMatchLabelsStripTemporalPrefix` is enabled, the tokens are `{{worker_deployment_name}}`, `{{worker_build_id}}`, and `{{namespace}}`, matching the injected matchLabels.
+When `workerResourceTemplate.hpaMatchLabelsStripTemporalPrefix` is enabled, the tokens are `{{worker_deployment_name}}`, `{{worker_build_id}}`, and `{{namespace}}`, and their values use that same Prometheus form (`-`, `.`, and `/` become `_`).
 
 Use the tokens in KEDA triggers whose query is a single string (`prometheus`, `datadog`, `dynatrace`, and others) so each ScaledObject filters metrics to one worker version. See [examples/wrt-keda-prometheus.yaml](../examples/wrt-keda-prometheus.yaml).
 

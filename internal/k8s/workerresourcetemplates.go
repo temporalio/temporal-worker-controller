@@ -149,10 +149,26 @@ func RenderWorkerResourceTemplate(
 	// external.metricSelector.matchLabels). These identify the exact per-version Prometheus series.
 	// Ordering is not a concern: matchLabels is a map; encoding/json serialises map keys in
 	// sorted order, so ComputeRenderedObjectHash is deterministic regardless of insertion order.
+	//
+	// Temporal Cloud OpenMetrics keeps hyphens in these values, so only the '/' in
+	// <namespace>/<name> is rewritten (Kubernetes label values disallow it).
+	// Self-hosted Server metrics, selected by stripTemporalMetricLabelPrefix, are
+	// emitted by tally's default Prometheus sanitizer: every rune outside
+	// [A-Za-z0-9_] becomes '_'. Auto-generated build IDs always contain '-', and
+	// deployment names often contain '-' or '.', so the raw values never match
+	// approximate_backlog_count (#693).
+	deploymentLabel := cleanDeploymentNameForK8sLabelValue(serverWDName)
+	buildIDLabel := buildID
+	namespaceLabel := temporalNamespace
+	if stripTemporalMetricLabelPrefix {
+		deploymentLabel = sanitizePrometheusMetricLabelValue(serverWDName)
+		buildIDLabel = sanitizePrometheusMetricLabelValue(buildID)
+		namespaceLabel = sanitizePrometheusMetricLabelValue(temporalNamespace)
+	}
 	metricSelectorLabels := map[string]string{
-		"temporal_worker_deployment_name": cleanDeploymentNameForK8sLabelValue(serverWDName),
-		"temporal_worker_build_id":        buildID,
-		"temporal_namespace":              temporalNamespace,
+		"temporal_worker_deployment_name": deploymentLabel,
+		"temporal_worker_build_id":        buildIDLabel,
+		"temporal_namespace":              namespaceLabel,
 	}
 	if stripTemporalMetricLabelPrefix {
 		metricSelectorLabels = stripMetricLabelPrefix(metricSelectorLabels, "temporal_")
@@ -302,6 +318,21 @@ func stripMetricLabelPrefix(labels map[string]string, prefix string) map[string]
 		stripped[strings.TrimPrefix(key, prefix)] = value
 	}
 	return stripped
+}
+
+// sanitizePrometheusMetricLabelValue matches Temporal Server's default Prometheus
+// reporter (tally SanitizeOptions: alphanumeric plus '_', replacement '_').
+// Each rune outside [A-Za-z0-9_] becomes '_'. Consecutive separators stay
+// consecutive, so "--" becomes "__", the same way the server emits them.
+func sanitizePrometheusMetricLabelValue(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, s)
 }
 
 // appendMetricsMatchLabelSelector appends temporal metric labels to the matchLabels map

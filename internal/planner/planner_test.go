@@ -4486,9 +4486,9 @@ func TestGetWorkerResourceApplies_StripsTemporalMetricLabelPrefix(t *testing.T) 
 	require.Len(t, applies, 1)
 	metrics := applies[0].Resource.Object["spec"].(map[string]interface{})["metrics"].([]interface{})
 	matchLabels := metrics[0].(map[string]interface{})["external"].(map[string]interface{})["metric"].(map[string]interface{})["selector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
-	assert.Equal(t, "default_my-worker", matchLabels["worker_deployment_name"])
-	assert.Equal(t, "build-abc", matchLabels["worker_build_id"])
-	assert.Equal(t, "test-temporal-ns", matchLabels["namespace"])
+	assert.Equal(t, "default_my_worker", matchLabels["worker_deployment_name"])
+	assert.Equal(t, "build_abc", matchLabels["worker_build_id"])
+	assert.Equal(t, "test_temporal_ns", matchLabels["namespace"])
 	assert.NotContains(t, matchLabels, "temporal_worker_deployment_name")
 	assert.NotContains(t, matchLabels, "temporal_worker_build_id")
 	assert.NotContains(t, matchLabels, "temporal_namespace")
@@ -4546,9 +4546,9 @@ func TestGetWorkerResourceApplies_WPAMetricSelectorInjection(t *testing.T) {
 			name:        "temporal_ prefix stripped",
 			stripPrefix: true,
 			matchLabels: map[string]string{
-				"worker_deployment_name": "default_my-worker",
-				"worker_build_id":        "build-abc",
-				"namespace":              "test-temporal-ns",
+				"worker_deployment_name": "default_my_worker",
+				"worker_build_id":        "build_abc",
+				"namespace":              "test_temporal_ns",
 			},
 		},
 	}
