@@ -224,9 +224,9 @@ func TestNewWorkerGroupDeploymentWithOwnerRef(t *testing.T) {
 	buildID := k8s.ComputeBuildID(w)
 	wdName := k8s.ComputeWorkerDeploymentName(w)
 
-	activities, err := k8s.NewWorkerGroupDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, wdName, buildID, "activities", identityConnection)
+	activities, err := k8s.NewWorkerGroupDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, wdName, buildID, "activities", identityConnection, "")
 	require.NoError(t, err)
-	workflows, err := k8s.NewWorkerGroupDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, wdName, buildID, "workflows", identityConnection)
+	workflows, err := k8s.NewWorkerGroupDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, wdName, buildID, "workflows", identityConnection, "")
 	require.NoError(t, err)
 
 	assert.Equal(t, k8s.ComputeWorkerGroupDeploymentName(w.Name, "activities", buildID), activities.Name)
@@ -257,13 +257,13 @@ func TestNewWorkerGroupDeploymentWithOwnerRef(t *testing.T) {
 		"groups differ only in TEMPORAL_WORKER_GROUP")
 
 	single := identityFixture("")
-	d := k8s.NewDeploymentWithOwnerRef(&single.TypeMeta, &single.ObjectMeta, &single.Spec, wdName, buildID, identityConnection)
+	d := k8s.NewDeploymentWithOwnerRef(&single.TypeMeta, &single.ObjectMeta, &single.Spec, wdName, buildID, identityConnection, "")
 	for _, e := range d.Spec.Template.Spec.Containers[0].Env {
 		assert.NotEqual(t, k8s.EnvTemporalWorkerGroup, e.Name, "a spec without groups keeps its pod template unchanged")
 	}
 
 	for _, missing := range []string{"missing", temporaliov1alpha1.DefaultWorkerGroupName} {
-		_, err = k8s.NewWorkerGroupDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, wdName, buildID, missing, identityConnection)
+		_, err = k8s.NewWorkerGroupDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, wdName, buildID, missing, identityConnection, "")
 		assert.Error(t, err, missing)
 	}
 }

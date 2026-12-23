@@ -123,7 +123,7 @@ func TestIdentityGolden_Names(t *testing.T) {
 func TestIdentityGolden_Deployment(t *testing.T) {
 	w := identityFixture("registry.example.com/payments/worker:v1.2.3")
 	buildID := k8s.ComputeBuildID(w)
-	d := k8s.NewDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, k8s.ComputeWorkerDeploymentName(w), buildID, identityConnection)
+	d := k8s.NewDeploymentWithOwnerRef(&w.TypeMeta, &w.ObjectMeta, &w.Spec, k8s.ComputeWorkerDeploymentName(w), buildID, identityConnection, "")
 
 	assert.Equal(t, "payment-processor-v1-2-3-49cd", d.Name)
 	assert.Equal(t, "staging", d.Namespace)

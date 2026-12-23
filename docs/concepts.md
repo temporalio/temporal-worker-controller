@@ -165,6 +165,18 @@ The worker *must* use this to configure its `worker.DeploymentOptions`.
 The name of the pod's [worker group](worker-groups.md). Set only when the `WorkerDeployment` uses `spec.workerGroups`.
 The worker can use this to choose which task queues to poll.
 
+### Custom names
+
+To fit your own naming rules, set the Helm value `envVarPrefix` (or run the controller with `--worker-env-var-prefix`).
+The controller then puts that prefix in front of every variable it injects, including the TLS and API key ones.
+With `envVarPrefix: ACME_`, workers get `ACME_TEMPORAL_ADDRESS`, `ACME_TEMPORAL_NAMESPACE`, `ACME_TEMPORAL_DEPLOYMENT_NAME`, `ACME_TEMPORAL_WORKER_BUILD_ID` and so on.
+
+- The prefix may contain letters, digits and underscores, and must start with a letter or underscore. The controller does not start with any other value.
+- The Temporal SDKs' environment configuration reads the default `TEMPORAL_*` names, so a worker using a prefix has to read the prefixed names itself.
+- If your pod template already sets a variable with one of the controller's names, the controller's value replaces it.
+- The prefix is stored on each version's Deployment, not on its build ID. If that Deployment is deleted and recreated after the prefix changed, the same image gets the new names. A worker built for the old names can be moved back by setting the old prefix again, or by reading both names.
+- A changed prefix applies to versions deployed after the change. Each running version keeps the names it was created with, including when the controller later updates its connection settings or rolls out a pod template change under a fixed `unsafeCustomBuildID`. Deploy a new build ID to move a version to the new names.
+
 ## Resource Management Concepts
 
 ### Rainbow Deployments

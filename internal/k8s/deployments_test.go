@@ -575,6 +575,7 @@ func TestNewDeploymentWithPodAnnotations(t *testing.T) {
 		"test-deployment",
 		"build123",
 		connection,
+		"",
 	)
 
 	expectedHash := k8s.ComputeConnectionSpecHash(connection)
@@ -593,6 +594,7 @@ func TestNewDeploymentWithOwnerRef_Labels(t *testing.T) {
 		"test-deployment",
 		"build123",
 		temporaliov1alpha1.ConnectionSpec{},
+		"",
 	)
 
 	assert.Equal(t, "test-worker", deployment.Labels[k8s.WorkerDeploymentNameLabel])
@@ -616,7 +618,7 @@ func TestNewWorkerGroupDeploymentWithOwnerRef_GroupLabels(t *testing.T) {
 	}}
 	build := func(group string) *appsv1.Deployment {
 		d, err := k8s.NewWorkerGroupDeploymentWithOwnerRef(&metav1.TypeMeta{}, &metav1.ObjectMeta{Name: "test-worker", Namespace: "default"},
-			spec, "test-deployment", "build123", group, temporaliov1alpha1.ConnectionSpec{})
+			spec, "test-deployment", "build123", group, temporaliov1alpha1.ConnectionSpec{}, "")
 		require.NoError(t, err)
 		return d
 	}
@@ -723,6 +725,7 @@ func TestNewDeploymentWithOwnerRef_Strategy(t *testing.T) {
 			"test-deployment",
 			"build123",
 			temporaliov1alpha1.ConnectionSpec{},
+			"",
 		)
 
 		expected := appsv1.DeploymentStrategy{
@@ -1016,7 +1019,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "", "")
 		c := podSpec.Containers[0]
 
 		e, ok := getEnv(c, "TEMPORAL_TLS")
@@ -1048,7 +1051,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "", "")
 		c := podSpec.Containers[0]
 
 		e, ok := getEnv(c, "TEMPORAL_TLS")
@@ -1064,13 +1067,13 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 		connection := temporaliov1alpha1.ConnectionSpec{HostPort: "temporal.internal:7233"}
 
 		podSpec := newPodSpec()
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "activities")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "activities", "")
 		e, ok := getEnv(podSpec.Containers[0], "TEMPORAL_WORKER_GROUP")
 		require.True(t, ok)
 		assert.Equal(t, "activities", e.Value)
 
 		podSpec = newPodSpec()
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "", "")
 		_, ok = getEnv(podSpec.Containers[0], "TEMPORAL_WORKER_GROUP")
 		assert.False(t, ok)
 	})
@@ -1085,7 +1088,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "", "")
 		c := podSpec.Containers[0]
 
 		_, ok := getEnv(c, "TEMPORAL_TLS_SERVER_CA_CERT_PATH")
@@ -1106,7 +1109,7 @@ func TestApplyControllerPodSpecModifications(t *testing.T) {
 			},
 		}
 
-		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "")
+		k8s.ApplyControllerPodSpecModifications(podSpec, connection, "test-namespace", "test-worker", "v1", "", "")
 		c := podSpec.Containers[0]
 
 		e, ok := getEnv(c, "TEMPORAL_API_KEY_FILE")
@@ -1312,6 +1315,7 @@ func TestNewDeploymentWithOwnerRef_EnvironmentVariablesAndVolumes(t *testing.T) 
 				"test-deployment",
 				"test-build-id",
 				tt.connection,
+				"",
 			)
 
 			// Verify expected environment variables are present
@@ -1449,6 +1453,7 @@ func TestNewDeploymentWithOwnerRef_EnvConfigSDKCompatibility(t *testing.T) {
 				"test-deployment",
 				"test-build-id",
 				tt.connection,
+				"",
 			)
 
 			// Extract environment variables from the deployment
@@ -1523,6 +1528,171 @@ func TestNewDeploymentWithOwnerRef_EnvConfigSDKCompatibility(t *testing.T) {
 			// but are used by the worker for versioning - they should still be available as env vars
 			assert.Equal(t, "test-deployment", os.Getenv("TEMPORAL_DEPLOYMENT_NAME"), "TEMPORAL_DEPLOYMENT_NAME should be set")
 			assert.Equal(t, "test-build-id", os.Getenv("TEMPORAL_WORKER_BUILD_ID"), "TEMPORAL_WORKER_BUILD_ID should be set")
+		})
+	}
+}
+
+func TestApplyControllerPodSpecModifications_EnvVarPrefix(t *testing.T) {
+	apiKeyRef := &corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "api-key-secret"},
+		Key:                  "api-key",
+	}
+	connections := map[string]temporaliov1alpha1.ConnectionSpec{
+		"no credentials": {HostPort: "temporal:7233"},
+		"mTLS": {
+			HostPort:           "temporal:7233",
+			MutualTLSSecretRef: &temporaliov1alpha1.SecretReference{Name: "mtls"},
+		},
+		"API key": {HostPort: "temporal:7233", APIKeySecretRef: apiKeyRef},
+		"API key with CA cert": {
+			HostPort:        "temporal:7233",
+			APIKeySecretRef: apiKeyRef,
+			TLS: &temporaliov1alpha1.ConnectionTLSConfig{
+				CACertSecretRef: &temporaliov1alpha1.SecretReference{Name: "ca"},
+				ServerName:      "temporal.example.com",
+			},
+		},
+		"service account token": {
+			HostPort:            "temporal:7233",
+			ServiceAccountToken: &temporaliov1alpha1.ServiceAccountTokenAuth{Audience: "temporal"},
+		},
+	}
+	envNames := func(spec *corev1.PodSpec) []string {
+		var names []string
+		for _, e := range spec.Containers[0].Env {
+			names = append(names, e.Name)
+		}
+		return names
+	}
+
+	for name, connection := range connections {
+		t.Run(name, func(t *testing.T) {
+			defaultSpec := &corev1.PodSpec{Containers: []corev1.Container{{Name: "worker"}}}
+			k8s.ApplyControllerPodSpecModifications(defaultSpec, connection, "ns", "worker", "v1", "activities", "")
+			defaultNames := envNames(defaultSpec)
+			require.Contains(t, defaultNames, k8s.EnvTemporalWorkerGroup)
+			for _, n := range defaultNames {
+				assert.True(t, strings.HasPrefix(n, "TEMPORAL_"), "default name %q", n)
+			}
+
+			prefixedSpec := &corev1.PodSpec{Containers: []corev1.Container{{Name: "worker"}}}
+			k8s.ApplyControllerPodSpecModifications(prefixedSpec, connection, "ns", "worker", "v1", "activities", "ACME_")
+			var want []string
+			for _, n := range defaultNames {
+				want = append(want, "ACME_"+n)
+			}
+			assert.Equal(t, want, envNames(prefixedSpec), "every injected name gets the prefix")
+			for i := range defaultSpec.Containers[0].Env {
+				assert.Equal(t, defaultSpec.Containers[0].Env[i].Value, prefixedSpec.Containers[0].Env[i].Value)
+				assert.Equal(t, defaultSpec.Containers[0].Env[i].ValueFrom, prefixedSpec.Containers[0].Env[i].ValueFrom)
+			}
+			// Volumes and mounts are not renamed.
+			assert.Equal(t, defaultSpec.Volumes, prefixedSpec.Volumes)
+			assert.Equal(t, defaultSpec.Containers[0].VolumeMounts, prefixedSpec.Containers[0].VolumeMounts)
+		})
+	}
+}
+
+func TestNewDeploymentWithOwnerRef_EnvVarPrefix(t *testing.T) {
+	newDeployment := func(prefix string) *appsv1.Deployment {
+		return k8s.NewDeploymentWithOwnerRef(
+			&metav1.TypeMeta{},
+			&metav1.ObjectMeta{Name: "test-worker", Namespace: "default"},
+			&temporaliov1alpha1.WorkerDeploymentSpec{
+				Template: &corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "worker", Image: "worker:v1"}},
+				}},
+			},
+			"default/test-worker",
+			"build123",
+			temporaliov1alpha1.ConnectionSpec{HostPort: "temporal:7233"},
+			prefix,
+		)
+	}
+
+	t.Run("no prefix keeps today's names and adds no annotation", func(t *testing.T) {
+		d := newDeployment("")
+		_, ok := d.Annotations[k8s.EnvVarPrefixAnnotation]
+		assert.False(t, ok)
+		assert.Equal(t, "", k8s.EnvVarPrefix(d))
+		env := d.Spec.Template.Spec.Containers[0].Env
+		require.NotEmpty(t, env)
+		assert.Equal(t, k8s.EnvTemporalAddress, env[0].Name)
+	})
+
+	t.Run("prefix renames the injected vars and is recorded on the Deployment", func(t *testing.T) {
+		d := newDeployment("ACME_")
+		assert.Equal(t, "ACME_", k8s.EnvVarPrefix(d))
+		got := map[string]string{}
+		for _, e := range d.Spec.Template.Spec.Containers[0].Env {
+			got[e.Name] = e.Value
+		}
+		assert.Equal(t, map[string]string{
+			"ACME_TEMPORAL_ADDRESS":         "temporal:7233",
+			"ACME_TEMPORAL_NAMESPACE":       "",
+			"ACME_TEMPORAL_DEPLOYMENT_NAME": "default/test-worker",
+			"ACME_TEMPORAL_WORKER_BUILD_ID": "build123",
+		}, got)
+		// The pod template hash covers only the user's template, so a prefix doesn't change it.
+		assert.Equal(t,
+			newDeployment("").Spec.Template.Annotations[k8s.PodTemplateSpecHashAnnotation],
+			d.Spec.Template.Annotations[k8s.PodTemplateSpecHashAnnotation])
+	})
+}
+
+func TestNewDeploymentWithOwnerRef_EnvVarPrefixFromTemplate(t *testing.T) {
+	newDeployment := func(prefix string, annotations map[string]string, env ...corev1.EnvVar) *appsv1.Deployment {
+		return k8s.NewDeploymentWithOwnerRef(
+			&metav1.TypeMeta{},
+			&metav1.ObjectMeta{Name: "test-worker", Namespace: "default"},
+			&temporaliov1alpha1.WorkerDeploymentSpec{
+				Template: &corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Annotations: annotations},
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: "worker", Image: "worker:v1", Env: env}},
+					},
+				},
+			},
+			"default/test-worker",
+			"build123",
+			temporaliov1alpha1.ConnectionSpec{HostPort: "temporal:7233"},
+			prefix,
+		)
+	}
+
+	t.Run("a pod annotation with the prefix key does not set a prefix", func(t *testing.T) {
+		d := newDeployment("", map[string]string{k8s.EnvVarPrefixAnnotation: "OTHER_"})
+		assert.Equal(t, "", k8s.EnvVarPrefix(d))
+		_, ok := d.Annotations[k8s.EnvVarPrefixAnnotation]
+		assert.False(t, ok)
+		// The pod's own annotation is left as the user wrote it.
+		assert.Equal(t, "OTHER_", d.Spec.Template.Annotations[k8s.EnvVarPrefixAnnotation])
+	})
+
+	t.Run("a pod annotation with the prefix key is overridden by the configured prefix", func(t *testing.T) {
+		d := newDeployment("ACME_", map[string]string{k8s.EnvVarPrefixAnnotation: "OTHER_"})
+		assert.Equal(t, "ACME_", k8s.EnvVarPrefix(d))
+	})
+
+	for _, prefix := range []string{"", "ACME_"} {
+		t.Run("a template var with a managed name is replaced, not duplicated (prefix "+prefix+")", func(t *testing.T) {
+			d := newDeployment(prefix, nil,
+				corev1.EnvVar{Name: "KEEP_ME", Value: "x"},
+				corev1.EnvVar{Name: prefix + k8s.EnvTemporalAddress, Value: "old:7233"},
+			)
+			var addresses []string
+			names := map[string]int{}
+			for _, e := range d.Spec.Template.Spec.Containers[0].Env {
+				names[e.Name]++
+				if e.Name == prefix+k8s.EnvTemporalAddress {
+					addresses = append(addresses, e.Value)
+				}
+			}
+			assert.Equal(t, []string{"temporal:7233"}, addresses)
+			assert.Equal(t, 1, names["KEEP_ME"])
+			for name, n := range names {
+				assert.Equal(t, 1, n, name)
+			}
 		})
 	}
 }

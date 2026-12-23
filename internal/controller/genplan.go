@@ -223,7 +223,7 @@ func (r *WorkerDeploymentReconciler) generatePlan(
 
 	// Handle deployment creation if needed
 	for _, group := range planResult.CreateDeploymentWorkerGroups {
-		d, err := k8s.NewWorkerGroupDeploymentWithControllerRef(w, targetBuildID, group, connection, r.Scheme)
+		d, err := k8s.NewWorkerGroupDeploymentWithControllerRef(w, targetBuildID, group, connection, r.Config.EnvVarPrefix, r.Scheme)
 		if err != nil {
 			return nil, err
 		}
