@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -580,6 +581,97 @@ func TestExecutePlan_UnselectedCopyWithoutStatusEntry_IsDeleted(t *testing.T) {
 	require.NoError(t, r.executePlan(ctx, logr.Discard(), w, newStubTemporalClient(nil), p))
 
 	require.True(t, apierrors.IsNotFound(getRenderedHPA(r, namespace, hpaA.GetName())), "the copy of the Draining version must be deleted")
+}
+
+// TestExecutePlan_WorkerResourceDeleteSafety covers the checks before the controller deletes a
+// rendered copy: it only deletes a kind in WRTAllowedKinds, and only a resource the WRT controls.
+func TestExecutePlan_WorkerResourceDeleteSafety(t *testing.T) {
+	const (
+		namespace = "default"
+		buildA    = "build-a"
+		buildB    = "build-b"
+	)
+
+	tests := map[string]struct {
+		allowedKinds []string
+		// prepare adjusts the resource that sits where the Draining version's copy would be.
+		prepare     func(obj *unstructured.Unstructured)
+		wantDeleted bool
+	}{
+		"copy controlled by the WRT is deleted": {
+			allowedKinds: []string{"HorizontalPodAutoscaler"},
+			wantDeleted:  true,
+		},
+		"kind outside the allow list is kept": {
+			allowedKinds: []string{"PodDisruptionBudget"},
+		},
+		"empty allow list keeps every kind": {},
+		"same-named resource without an owner is kept": {
+			allowedKinds: []string{"HorizontalPodAutoscaler"},
+			prepare:      func(obj *unstructured.Unstructured) { obj.SetOwnerReferences(nil) },
+		},
+		"same-named resource controlled by another WRT is kept": {
+			allowedKinds: []string{"HorizontalPodAutoscaler"},
+			prepare: func(obj *unstructured.Unstructured) {
+				refs := obj.GetOwnerReferences()
+				refs[0].UID = "another-wrt-uid"
+				obj.SetOwnerReferences(refs)
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			connection := temporaliov1alpha1.ConnectionSpec{HostPort: "test:7233"}
+			twd := makeExecplanTWD("my-worker", namespace)
+			depA := makeVersionedDeployment(twd, buildA, 1, connection)
+			depB := makeVersionedDeployment(twd, buildB, 1, connection)
+			wrt := makeExecplanWRT("current-hpa", twd)
+			wrt.UID = "wrt-uid"
+			wrt.Spec.VersionStatuses = []temporaliov1alpha1.VersionStatus{temporaliov1alpha1.VersionStatusCurrent}
+			hpaA, _ := renderWRT(t, wrt, depA, buildA, testTemporalNamespace)
+			if tc.prepare != nil {
+				tc.prepare(hpaA)
+			}
+
+			r, _ := newTestReconciler([]client.Object{twd, depA, depB, wrt, hpaA})
+			r.Config.WRTAllowedKinds = tc.allowedKinds
+
+			w := twd.DeepCopy()
+			w.Status = temporaliov1alpha1.WorkerDeploymentStatus{
+				TargetVersion:  temporaliov1alpha1.TargetWorkerDeploymentVersion{BaseWorkerDeploymentVersion: baseVersion(buildB, depB, temporaliov1alpha1.VersionStatusCurrent)},
+				CurrentVersion: &temporaliov1alpha1.CurrentWorkerDeploymentVersion{BaseWorkerDeploymentVersion: baseVersion(buildB, depB, temporaliov1alpha1.VersionStatusCurrent)},
+				DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+					{BaseWorkerDeploymentVersion: baseVersion(buildA, depA, temporaliov1alpha1.VersionStatusDraining)},
+				},
+			}
+			temporalState := &temporal.TemporalWorkerState{
+				CurrentBuildID: buildB,
+				Versions: map[string]*temporal.VersionInfo{
+					buildA: {BuildID: buildA, Status: temporaliov1alpha1.VersionStatusDraining},
+					buildB: {BuildID: buildB, Status: temporaliov1alpha1.VersionStatusCurrent},
+				},
+			}
+			p, err := r.generatePlan(ctx, logr.Discard(), w, connection, temporalState)
+			require.NoError(t, err)
+			if !slices.Contains(tc.allowedKinds, "HorizontalPodAutoscaler") {
+				// The kind is not allowed, so it is never planned for deletion. Applying it also
+				// fails, so executePlan returns that error.
+				require.Empty(t, p.DeleteWorkerResources)
+				_ = r.executePlan(ctx, logr.Discard(), w, newStubTemporalClient(nil), p)
+			} else {
+				require.NoError(t, r.executePlan(ctx, logr.Discard(), w, newStubTemporalClient(nil), p))
+			}
+
+			getErr := getRenderedHPA(r, namespace, hpaA.GetName())
+			if tc.wantDeleted {
+				require.True(t, apierrors.IsNotFound(getErr), "the copy of the Draining version must be deleted")
+			} else {
+				require.NoError(t, getErr, "the resource must not be deleted")
+			}
+		})
+	}
 }
 
 // TestExecutePlan_LaterStepFails_StillPrunesDeletedCopyEntries covers a cycle that deletes a copy

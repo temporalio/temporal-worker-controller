@@ -90,10 +90,32 @@ func (r *WorkerDeploymentReconciler) executeK8sOperations(ctx context.Context, l
 			continue
 		}
 		obj.SetGroupVersionKind(schema.GroupVersionKind{Group: gv.Group, Version: gv.Version, Kind: res.Kind})
-		obj.SetNamespace(res.Namespace)
-		obj.SetName(res.Name)
+		// Fetch the resource first and only delete it if the WRT controls it, so a same-named
+		// resource the controller did not render is never deleted.
 		// A NotFound result counts as a successful delete: the resource is confirmed gone.
-		if err := r.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
+		if err := r.Get(ctx, types.NamespacedName{Namespace: res.Namespace, Name: res.Name}, obj); err != nil {
+			if apierrors.IsNotFound(err) {
+				deletedWorkerResources = append(deletedWorkerResources, res)
+			} else {
+				l.Error(err, "unable to fetch rendered worker resource before delete",
+					"apiVersion", res.APIVersion, "kind", res.Kind, "name", res.Name,
+					"wrt", res.WRTName, "buildID", res.BuildID)
+			}
+			continue
+		}
+		if !controlledByWRT(obj, res) {
+			// The resource is not this WRT's copy, so the copy the ref names is gone and its status
+			// entry can be pruned. Some refs are planned again every cycle, so this is only logged
+			// at debug verbosity.
+			deletedWorkerResources = append(deletedWorkerResources, res)
+			l.V(1).Info("skipping delete of a resource the WorkerResourceTemplate does not control",
+				"apiVersion", res.APIVersion, "kind", res.Kind, "name", res.Name,
+				"wrt", res.WRTName, "buildID", res.BuildID)
+			continue
+		}
+		// The UID precondition makes sure the resource checked above is the one deleted.
+		uid := obj.GetUID()
+		if err := r.Delete(ctx, obj, client.Preconditions{UID: &uid}); client.IgnoreNotFound(err) != nil {
 			l.Error(err, "unable to delete rendered worker resource",
 				"apiVersion", res.APIVersion, "kind", res.Kind, "name", res.Name,
 				"wrt", res.WRTName, "buildID", res.BuildID)
@@ -1140,4 +1162,14 @@ func (r *WorkerDeploymentReconciler) executePlan(
 	return r.executeWRTOperations(
 		ctx, l, workerDeploy, temporalClient, p, deletedWorkerResources,
 	)
+}
+
+// controlledByWRT reports whether obj's controller owner reference is the WorkerResourceTemplate
+// that ref was planned for. Every resource the controller renders carries that reference.
+func controlledByWRT(obj client.Object, ref planner.WorkerResourceRef) bool {
+	owner := metav1.GetControllerOf(obj)
+	return owner != nil &&
+		owner.Kind == "WorkerResourceTemplate" &&
+		owner.Name == ref.WRTName &&
+		owner.UID == ref.WRTUID
 }

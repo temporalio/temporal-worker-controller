@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -102,7 +103,9 @@ type WorkerResourceRef struct {
 	APIVersion string
 	Kind       string
 	WRTName    string
-	BuildID    string
+	// WRTUID is the UID of the WorkerResourceTemplate, which controls every resource it renders.
+	WRTUID  types.UID
+	BuildID string
 	// WorkerGroup is the worker group of the Deployment the copy targeted.
 	WorkerGroup string
 }
@@ -251,7 +254,9 @@ func GeneratePlan(
 		config.WRTHPAMatchLabelsStripTemporalPrefix,
 		config.WRTAllowedKinds,
 	)
-	plan.DeleteWorkerResources = getDeleteWorkerResources(wrts, deletingDeployments, k8sState, sunsetBuildIDs, versionStatuses)
+	plan.DeleteWorkerResources = getDeleteWorkerResources(
+		wrtsOfAllowedKinds(wrts, config.WRTAllowedKinds), deletingDeployments, k8sState, sunsetBuildIDs, versionStatuses,
+	)
 	plan.EnsureWRTOwnerRefs = getWRTOwnerRefPatches(wrts, twdName, twdUID)
 	plan.WRTsWithMissingWorkerGroups, plan.WRTsWithStaleWorkerGroupNotFound = getWRTGroupProblems(wrts, k8sState, spec)
 
@@ -533,12 +538,32 @@ func getDeleteWorkerResources(
 				APIVersion:  templateMeta.APIVersion,
 				Kind:        templateMeta.Kind,
 				WRTName:     wrt.Name,
+				WRTUID:      wrt.UID,
 				BuildID:     c.BuildID,
 				WorkerGroup: c.WorkerGroup,
 			})
 		}
 	}
 	return refs
+}
+
+// wrtsOfAllowedKinds returns the WorkerResourceTemplates whose template kind is in allowedKinds,
+// matched case-insensitively like the apply path. An empty allowedKinds list allows no kind. The
+// controller never renders a kind outside the list, so it must not delete one either.
+func wrtsOfAllowedKinds(wrts []temporaliov1alpha1.WorkerResourceTemplate, allowedKinds []string) []temporaliov1alpha1.WorkerResourceTemplate {
+	var allowed []temporaliov1alpha1.WorkerResourceTemplate
+	for _, wrt := range wrts {
+		var templateMeta struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(wrt.Spec.Template.Raw, &templateMeta); err != nil {
+			continue
+		}
+		if slices.ContainsFunc(allowedKinds, func(k string) bool { return strings.EqualFold(k, templateMeta.Kind) }) {
+			allowed = append(allowed, wrt)
+		}
+	}
+	return allowed
 }
 
 func compareWorkerResourceCopies(a, b k8s.WorkerResourceCopy) int {
