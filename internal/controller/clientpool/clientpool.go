@@ -30,6 +30,7 @@ type ClientPoolKey struct {
 	HostPort            string
 	TLSServerName       string
 	Namespace           string            // Temporal namespace
+	K8sNamespace        string            // Kubernetes namespace to avoid sharing client across namespaces
 	SecretName          string            // invalidate cache when the secret name changes
 	TLSCACertSecretName string            // invalidate cache when TLS.CACertSecretRef changes
 	AuthMode            v1alpha1.AuthMode // invalidate cache when the auth mode changes
@@ -156,7 +157,7 @@ func (cp *ClientPool) GetClient(
 	if err := spec.Validate(); err != nil {
 		return nil, ClientPoolKey{}, &AuthConfigError{Err: err}
 	}
-	key := cp.createKey(spec, temporalNamespace)
+	key := cp.createKey(spec, temporalNamespace, k8sNamespace)
 	if cc, ok := cp.getClientByKey(key); ok && cc.IsValid() {
 		return cc.Client, key, nil
 	}
@@ -215,7 +216,7 @@ func (cp *ClientPool) defaultValidityCheck(auth clientAuth) func() bool {
 	}
 }
 
-func (cp *ClientPool) createKey(spec v1alpha1.ConnectionSpec, temporalNamespace string) ClientPoolKey {
+func (cp *ClientPool) createKey(spec v1alpha1.ConnectionSpec, temporalNamespace string, k8sNamespace string) ClientPoolKey {
 	audience := ""
 	if spec.AuthMode() == v1alpha1.AuthModeServiceAccountToken && spec.ServiceAccountToken != nil {
 		audience = spec.ServiceAccountToken.Audience
@@ -224,6 +225,7 @@ func (cp *ClientPool) createKey(spec v1alpha1.ConnectionSpec, temporalNamespace 
 		HostPort:                    spec.HostPort,
 		TLSServerName:               spec.TLSServerName(),
 		Namespace:                   temporalNamespace,
+		K8sNamespace:                k8sNamespace,
 		SecretName:                  spec.SecretName(),
 		TLSCACertSecretName:         spec.TLSCACertSecretName(),
 		AuthMode:                    spec.AuthMode(),
@@ -623,7 +625,7 @@ func (cp *ClientPool) Close() {
 func (cp *ClientPool) fetchAPIKeyFromSecret(ctx context.Context, secretName, k8sNamespace, secretKey string) (string, error) {
 	var s corev1.Secret
 	if err := cp.k8sClient.Get(ctx, types.NamespacedName{Name: secretName, Namespace: k8sNamespace}, &s); err != nil {
-		return "", fmt.Errorf("failed to read API key secret %q: %w", secretName, err)
+		return "", fmt.Errorf("failed to read API key secret %s/%s: %w", k8sNamespace, secretName, err)
 	}
 	return string(s.Data[secretKey]), nil
 }

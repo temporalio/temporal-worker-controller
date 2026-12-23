@@ -341,12 +341,13 @@ func newStubTemporalClientWithHandle(handle sdkclient.WorkerDeploymentHandle) *s
 }
 
 // noCredsPoolKey returns the ClientPoolKey for a no-credentials Connection.
-func noCredsPoolKey(hostPort, temporalNamespace string) clientpool.ClientPoolKey {
+func noCredsPoolKey(hostPort, temporalNamespace, k8sNamespace string) clientpool.ClientPoolKey {
 	return clientpool.ClientPoolKey{
-		HostPort:   hostPort,
-		Namespace:  temporalNamespace,
-		SecretName: "",
-		AuthMode:   temporaliov1alpha1.AuthModeNoCredentials,
+		HostPort:     hostPort,
+		Namespace:    temporalNamespace,
+		K8sNamespace: k8sNamespace,
+		SecretName:   "",
+		AuthMode:     temporaliov1alpha1.AuthModeNoCredentials,
 	}
 }
 
@@ -728,7 +729,7 @@ func TestReconcile_PlanGenerationFailed_EmitsEvent(t *testing.T) {
 	})
 
 	r.TemporalClientPool.SetClientForTesting(
-		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace),
+		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace),
 		newStubTemporalClient(nil),
 	)
 
@@ -771,7 +772,7 @@ func TestReconcile_PlanExecutionFailed_EmitsEvent(t *testing.T) {
 	})
 
 	r.TemporalClientPool.SetClientForTesting(
-		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace),
+		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace),
 		newStubTemporalClient(nil),
 	)
 
@@ -808,7 +809,7 @@ func TestReconcile_DescribeWorkerDeploymentNotFound(t *testing.T) {
 	stub := newStubTemporalClient(nil)
 	stub.describeDeploymentErr = &serviceerror.NotFound{}
 	r.TemporalClientPool.SetClientForTesting(
-		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace),
+		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace),
 		stub,
 	)
 
@@ -849,7 +850,7 @@ func TestReconcile_DescribesBuildsWithOnlyNamedWorkerGroupDeployments(t *testing
 
 	r, _ := newTestReconcilerWithInterceptors([]client.Object{twd, tc, orphan}, interceptor.Funcs{})
 	stub := newStubTemporalClient(nil)
-	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace), stub)
+	r.TemporalClientPool.SetClientForTesting(noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace), stub)
 
 	_, err := r.Reconcile(context.Background(), ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: twd.Name, Namespace: twd.Namespace},
@@ -872,7 +873,7 @@ func TestReconcile_SteadyState_SkipsStatusWrite(t *testing.T) {
 	writes := 0
 	r, _ := newTestReconcilerWithInterceptors([]client.Object{twd, tc}, countWDStatusWrites(&writes))
 	r.TemporalClientPool.SetClientForTesting(
-		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace),
+		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace),
 		newStubTemporalClient(nil),
 	)
 
@@ -906,7 +907,7 @@ func TestReconcile_SpecChange_StillWritesStatus(t *testing.T) {
 	writes := 0
 	r, _ := newTestReconcilerWithInterceptors([]client.Object{twd, tc}, countWDStatusWrites(&writes))
 	r.TemporalClientPool.SetClientForTesting(
-		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace),
+		noCredsPoolKey(tc.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace),
 		newStubTemporalClient(nil),
 	)
 
@@ -945,7 +946,7 @@ func TestReconcile_EvictsCachedClientOnTransportFailure(t *testing.T) {
 
 	r, recorder := newTestReconciler([]client.Object{twd, conn})
 
-	poolKey := noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace)
+	poolKey := noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace)
 	poisoned := newStubTemporalClient(nil)
 	poisoned.describeDeploymentErr = context.DeadlineExceeded
 	r.TemporalClientPool.SetClientForTesting(poolKey, poisoned)
@@ -1151,7 +1152,7 @@ func TestHandleDeletion_EvictsCachedClientOnTemporalFailure(t *testing.T) {
 
 		r, _ := newTestReconciler([]client.Object{twd, conn})
 
-		poolKey := noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace)
+		poolKey := noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace)
 		poisoned := &stubTemporalClient{
 			wdClient: &stubWDClient{handle: &stubWDHandle{
 				describeErr: context.DeadlineExceeded,
@@ -1183,7 +1184,7 @@ func TestHandleDeletion_EvictsCachedClientOnTemporalFailure(t *testing.T) {
 
 		r, _ := newTestReconciler([]client.Object{twd, conn})
 
-		poolKey := noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace)
+		poolKey := noCredsPoolKey(conn.Spec.HostPort, twd.Spec.WorkerOptions.TemporalNamespace, twd.Namespace)
 		healthy := newStubTemporalClient(nil) // describeErr=&serviceerror.NotFound{}
 		r.TemporalClientPool.SetClientForTesting(poolKey, healthy)
 
