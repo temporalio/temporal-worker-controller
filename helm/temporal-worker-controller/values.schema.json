@@ -503,7 +503,7 @@
           "type": "array"
         },
         "hpaMatchLabelsStripTemporalPrefix": {
-          "description": "hpaMatchLabelsStripTemporalPrefix removes the \"temporal_\" prefix from\ncontroller-managed HPA external metric matchLabels. Enable this for\nself-hosted Temporal Server metrics that use worker_deployment_name,\nworker_build_id, and namespace.",
+          "description": "hpaMatchLabelsStripTemporalPrefix removes the \"temporal_\" prefix from\ncontroller-managed external metric matchLabels and rewrites the values to\nmatch Temporal Server's default Prometheus reporter (runes outside\n[A-Za-z0-9_] become \"_\"). Enable this for self-hosted metrics that use\nworker_deployment_name, worker_build_id, and namespace. Leave it off for\nTemporal Cloud OpenMetrics, which keeps hyphens in label values.",
           "type": "boolean"
         }
       },

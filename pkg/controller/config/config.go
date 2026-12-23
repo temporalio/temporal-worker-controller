@@ -60,7 +60,8 @@ type Config struct {
 	DisableRecoverPanic bool
 	// WRTHPAMatchLabelsStripTemporalPrefix removes the "temporal_" prefix from
 	// controller-managed external metric matchLabels in rendered
-	// WorkerResourceTemplates.
+	// WorkerResourceTemplates and sanitizes the values to match Temporal
+	// Server's default Prometheus reporter.
 	WRTHPAMatchLabelsStripTemporalPrefix bool
 	// ServiceAccountTokenPath is the shared token file for endpoints without
 	// an explicit entry in ServiceAccountTokenPathsByHost.
@@ -212,8 +213,9 @@ func WithServiceAccountTokenSource(source clientpool.ServiceAccountTokenSource) 
 }
 
 // WithWRTHPAMatchLabelsStripTemporalPrefix sets whether to strip the
-// "temporal_" prefix from auto-injected WorkerResourceTemplate HPA external
-// metric matchLabels.
+// "temporal_" prefix from auto-injected WorkerResourceTemplate external
+// metric matchLabels and sanitize the values for Temporal Server's default
+// Prometheus reporter.
 func WithWRTHPAMatchLabelsStripTemporalPrefix(strip bool) Option {
 	return func(c *Config) {
 		c.WRTHPAMatchLabelsStripTemporalPrefix = strip

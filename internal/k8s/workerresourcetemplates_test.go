@@ -725,12 +725,105 @@ func TestRenderWorkerResourceTemplate_StripsTemporalMetricLabelPrefix(t *testing
 
 	ml := obj.Object["spec"].(map[string]interface{})["metrics"].([]interface{})[0].(map[string]interface{})["external"].(map[string]interface{})["metric"].(map[string]interface{})["selector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
 	assert.Equal(t, "Activity", ml["task_type"])
-	assert.Equal(t, "default_my-worker", ml["worker_deployment_name"])
+	assert.Equal(t, "default_my_worker", ml["worker_deployment_name"])
 	assert.Equal(t, "abc123", ml["worker_build_id"])
-	assert.Equal(t, "my-temporal-ns", ml["namespace"])
+	assert.Equal(t, "my_temporal_ns", ml["namespace"])
 	assert.NotContains(t, ml, "temporal_worker_deployment_name")
 	assert.NotContains(t, ml, "temporal_worker_build_id")
 	assert.NotContains(t, ml, "temporal_namespace")
+}
+
+func TestSanitizePrometheusMetricLabelValue(t *testing.T) {
+	// The self-hosted reporter replaces each rune outside [A-Za-z0-9_] with '_'.
+	// #693: service-e86a427173154a90-db48 must become service_e86a427173154a90_db48.
+	assert.Equal(t, "service_e86a427173154a90_db48", sanitizePrometheusMetricLabelValue("service-e86a427173154a90-db48"))
+	assert.Equal(t, "default_my_worker_v1", sanitizePrometheusMetricLabelValue("default/my-worker.v1"))
+	assert.Equal(t, "my_temporal_ns", sanitizePrometheusMetricLabelValue("my-temporal-ns"))
+	assert.Equal(t, "already_safe", sanitizePrometheusMetricLabelValue("already_safe"))
+	assert.Equal(t, "a__b", sanitizePrometheusMetricLabelValue("a--b"))
+	assert.Equal(t, "", sanitizePrometheusMetricLabelValue(""))
+}
+
+func TestRenderWorkerResourceTemplate_SanitizesSelfHostedMetricLabels(t *testing.T) {
+	const buildID = "service-e86a427173154a90-db48"
+	raw := map[string]interface{}{
+		"apiVersion": "keda.sh/v1alpha1",
+		"kind":       "ScaledObject",
+		"metadata": map[string]interface{}{
+			"annotations": map[string]interface{}{
+				"build": "{{temporal_worker_build_id}}|{{worker_build_id}}",
+			},
+		},
+		"spec": map[string]interface{}{
+			"scaleTargetRef": map[string]interface{}{},
+			"metrics": []interface{}{
+				map[string]interface{}{
+					"type": "External",
+					"external": map[string]interface{}{
+						"metric": map[string]interface{}{
+							"name":     "approximate_backlog_count",
+							"selector": map[string]interface{}{"matchLabels": map[string]interface{}{}},
+						},
+					},
+				},
+			},
+			"triggers": []interface{}{
+				map[string]interface{}{
+					"type": "temporal",
+					"metadata": map[string]interface{}{
+						"workerDeploymentName":    "",
+						"workerDeploymentBuildId": "",
+						"namespace":               "",
+					},
+				},
+			},
+		},
+	}
+	rawBytes, err := json.Marshal(raw)
+	require.NoError(t, err)
+
+	wrt := &temporaliov1alpha1.WorkerResourceTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "my-scaledobject",
+			Namespace: "default",
+			UID:       types.UID("wrt-uid-693"),
+		},
+		Spec: temporaliov1alpha1.WorkerResourceTemplateSpec{
+			WorkerDeploymentRef: &temporaliov1alpha1.WorkerDeploymentReference{Name: "my-worker"},
+			Template:            runtime.RawExtension{Raw: rawBytes},
+		},
+	}
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-worker-abc123", Namespace: "default"},
+	}
+
+	t.Run("self-hosted selectors match the prometheus reporter", func(t *testing.T) {
+		obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", true, []string{"ScaledObject"})
+		require.NoError(t, err)
+
+		ml := obj.Object["spec"].(map[string]interface{})["metrics"].([]interface{})[0].(map[string]interface{})["external"].(map[string]interface{})["metric"].(map[string]interface{})["selector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
+		assert.Equal(t, "default_my_worker", ml["worker_deployment_name"])
+		assert.Equal(t, "service_e86a427173154a90_db48", ml["worker_build_id"])
+		assert.Equal(t, "my_temporal_ns", ml["namespace"])
+
+		assert.Equal(t, "{{temporal_worker_build_id}}|service_e86a427173154a90_db48", obj.GetAnnotations()["build"])
+
+		md := obj.Object["spec"].(map[string]interface{})["triggers"].([]interface{})[0].(map[string]interface{})["metadata"].(map[string]interface{})
+		assert.Equal(t, "default/my-worker", md["workerDeploymentName"])
+		assert.Equal(t, buildID, md["workerDeploymentBuildId"])
+		assert.Equal(t, "my-temporal-ns", md["namespace"])
+	})
+
+	t.Run("cloud selectors keep hyphens", func(t *testing.T) {
+		obj, err := RenderWorkerResourceTemplate(wrt, deployment, buildID, "my-temporal-ns", false, []string{"ScaledObject"})
+		require.NoError(t, err)
+
+		ml := obj.Object["spec"].(map[string]interface{})["metrics"].([]interface{})[0].(map[string]interface{})["external"].(map[string]interface{})["metric"].(map[string]interface{})["selector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
+		assert.Equal(t, "default_my-worker", ml["temporal_worker_deployment_name"])
+		assert.Equal(t, buildID, ml["temporal_worker_build_id"])
+		assert.Equal(t, "my-temporal-ns", ml["temporal_namespace"])
+		assert.Equal(t, buildID+"|{{worker_build_id}}", obj.GetAnnotations()["build"])
+	})
 }
 
 func TestRenderWorkerResourceTemplate_MetricTemplateVars(t *testing.T) {
@@ -911,7 +1004,7 @@ func TestRenderWorkerResourceTemplate_MetricTemplateVarsStripPrefix(t *testing.T
 	require.NoError(t, err)
 
 	promMD := obj.Object["spec"].(map[string]interface{})["triggers"].([]interface{})[0].(map[string]interface{})["metadata"].(map[string]interface{})
-	assert.Equal(t, `max(temporal_slot_utilization{worker_deployment_name="default_my-worker",worker_build_id="abc123",namespace="my-temporal-ns",temporal_namespace="{{temporal_namespace}}"})`, promMD["query"])
+	assert.Equal(t, `max(temporal_slot_utilization{worker_deployment_name="default_my_worker",worker_build_id="abc123",namespace="my_temporal_ns",temporal_namespace="{{temporal_namespace}}"})`, promMD["query"])
 }
 
 func TestSubstituteMetricTemplateVars(t *testing.T) {

@@ -9,7 +9,8 @@
 #   {{temporal_worker_build_id}}         <buildID>
 #   {{temporal_namespace}}               <temporal-ns>
 # With hpaMatchLabelsStripTemporalPrefix, the tokens are
-# {{worker_deployment_name}}, {{worker_build_id}}, and {{namespace}}.
+# {{worker_deployment_name}}, {{worker_build_id}}, and {{namespace}},
+# and -, ., and / in the values become _ to match self-hosted Prometheus.
 #
 # ScaledObject must be listed in workerResourceTemplate.allowedResources.
 # KEDA and prometheus-adapter cannot both own external.metrics.k8s.io.

@@ -93,7 +93,8 @@ type WorkerResourceTemplateSpec struct {
 	// replaces that exact token per Build ID with the same values appended to
 	// External metric matchLabels. When HPA match-label prefix stripping is
 	// enabled, the tokens are {{worker_deployment_name}}, {{worker_build_id}},
-	// and {{namespace}}.
+	// and {{namespace}}, and characters outside [A-Za-z0-9_] in those values
+	// are replaced with '_' to match Temporal Server's default Prometheus reporter.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Template runtime.RawExtension `json:"template"`
